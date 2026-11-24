@@ -22,9 +22,9 @@ try:
         f'(sudo /home/ark/padclone {PAD} > /tmp/pvz_pad.log 2>&1 &); sleep 2; '
         f'(sleep {SECS}; pkill -x re-plants-vs-zo; sleep 5; pkill -9 -x re-plants-vs-zo) & '
         f'S=$(date +%s); export {EXTRA} PVZ_DUMP_MS={DMS}; bash "{L}"; echo "LAUNCHER exit after $(( $(date +%s)-S ))s"; '
-        'grep -a -E "NATIVE_PAD|built-in|Opened game controller|Select\\+Start|Segmentation|MY_CODE_TEST" /home/ark/pvz_last_run.log | head -20; '
+        'grep -a -E "NATIVE_PAD|built-in|Opened game controller|Select\\+Start|Segmentation|MY_CODE_TEST" /roms2/ports/pvz/last_run.log | head -20; '
         'pgrep -a gptokeyb || echo "sin gptokeyb"; '
-        'gzip -f /tmp/pvz_frame_*.ppm; gzip -c /home/ark/pvz_last_run.log > /tmp/pvz_run.log.gz', SECS + 120))
+        'gzip -f /tmp/pvz_frame_*.ppm; gzip -c /roms2/ports/pvz/last_run.log > /tmp/pvz_run.log.gz', SECS + 120))
 finally:
     print(run('sudo chmod 660 /dev/input/event2; sudo chmod 664 /dev/input/js0; sudo systemctl start emulationstation'))
 sf = s.open_sftp()

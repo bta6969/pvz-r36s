@@ -7,6 +7,6 @@ for n in $(seq 1 $1); do
   [ -n "$FB" ] && ( for i in $(seq 1 30); do sudo cat /dev/fb0 > /tmp/fbx.raw; sleep 0.1; done ) &
   S=$(date +%s); ulimit -c unlimited; bash "$L" > /tmp/lo.txt 2>&1; E=$(( $(date +%s)-S ))
   kill $K 2>/dev/null; wait $K 2>/dev/null
-  echo "run $n: ${E}s $(grep -o 'Segmentation fault\|Killed\|Terminated' /tmp/lo.txt | head -1) last: $(grep MY_CODE /home/ark/pvz_last_run.log | tail -1 | cut -c1-70) resload: $(grep -o 'Resource Loading Time: [0-9]*' /home/ark/pvz_last_run.log)"
+  echo "run $n: ${E}s $(grep -o 'Segmentation fault\|Killed\|Terminated' /tmp/lo.txt | head -1) last: $(grep MY_CODE /roms2/ports/pvz/last_run.log | tail -1 | cut -c1-70) resload: $(grep -o 'Resource Loading Time: [0-9]*' /roms2/ports/pvz/last_run.log)"
 done
 sudo systemctl start emulationstation 2>/dev/null

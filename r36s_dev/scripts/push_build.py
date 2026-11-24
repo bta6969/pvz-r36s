@@ -7,5 +7,5 @@ s = connect(timeout=60)
 sf = s.open_sftp()
 for f in sys.argv[1:]:
     sf.put(os.path.join(ROOT, f), '/home/ark/Plants Vs Zombies/' + f.replace(chr(92), '/')); print('up', f)
-_, o, _ = s.exec_command('cd "/home/ark/Plants Vs Zombies/build" && make -j4 2>&1 | grep -E "error|Error|Built target" | tail -20', timeout=1800)
+_, o, _ = s.exec_command('cd "/home/ark/Plants Vs Zombies/build" && make -j2 2>&1 | grep -E "error|Error|Built target" | tail -20; [ -x re-plants-vs-zombies ] && cp re-plants-vs-zombies /roms2/ports/pvz/ && echo "copiado a /roms2/ports/pvz"', timeout=1800)
 print(o.read().decode('utf-8', 'replace'))

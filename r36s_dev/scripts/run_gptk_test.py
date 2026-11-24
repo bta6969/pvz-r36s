@@ -16,7 +16,7 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'frames', T
 s = connect(timeout=30)
 def run(c, t=900):
     _, o, _ = s.exec_command(c + ' 2>&1', timeout=t); return o.read().decode('utf-8', 'replace')
-G = '"/home/ark/Plants Vs Zombies/build"'
+G = '/roms2/ports/pvz'
 try:
     run('pkill -9 -f ./re-plants-vs-zombies; sudo systemctl stop emulationstation; sleep 2; rm -f /tmp/pvz_frame_*; sudo chmod 600 /dev/input/event2 /dev/input/js0')
     print(run(

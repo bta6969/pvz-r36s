@@ -155,6 +155,7 @@ std::wstring		StringToUpper(const std::wstring& theString);
 std::string			StringToLower(const std::string& theString);
 std::wstring		StringToLower(const std::wstring& theString);
 std::wstring		StringToWString(const std::string &theString);
+std::string		TextFileToCp1252(const std::string& theData); // R36S: UTF-8/UTF-16 con BOM -> Windows-1252
 std::string			WStringToString(const std::wstring &theString);
 SexyString			StringToSexyString(const std::string& theString);
 SexyString			WStringToSexyString(const std::wstring& theString);

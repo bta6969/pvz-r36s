@@ -7,7 +7,7 @@ from console import connect
 
 SRC = sys.argv[1]
 WANT = sys.argv[2:]
-BUILD = '/home/ark/Plants Vs Zombies/build'
+BUILD = '/roms2/ports/pvz'
 UD = BUILD + '/savedata/userdata'
 
 

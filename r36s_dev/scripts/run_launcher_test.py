@@ -15,9 +15,9 @@ print(run(
     f'(sudo /home/ark/padclone {PAD} > /tmp/pvz_pad.log 2>&1 &); '
     f'(sleep {SECS}; pkill -x re-plants-vs-zo) & '
     f'START=$(date +%s); PVZ_DUMP_MS={DMS} bash "/roms2/ports/Plants Vs Zombies.sh"; echo LAUNCHER_DONE after $(( $(date +%s) - START ))s; '
-    'grep -E "First Draw|PVZ_NO_GAMEPAD|SDL_GAMECONTROLLERCONFIG|Segmentation|MY_CODE_GL:" /home/ark/pvz_last_run.log | head; '
-    'echo underruns=$(grep -c underrun /home/ark/pvz_last_run.log); pgrep -a gptokeyb; cat /tmp/pvz_pad.log; '
-    'gzip -f /tmp/pvz_frame_*.ppm; gzip -c /home/ark/pvz_last_run.log > /tmp/pvz_run.log.gz', SECS + 300))
+    'grep -E "First Draw|PVZ_NO_GAMEPAD|SDL_GAMECONTROLLERCONFIG|Segmentation|MY_CODE_GL:" /roms2/ports/pvz/last_run.log | head; '
+    'echo underruns=$(grep -c underrun /roms2/ports/pvz/last_run.log); pgrep -a gptokeyb; cat /tmp/pvz_pad.log; '
+    'gzip -f /tmp/pvz_frame_*.ppm; gzip -c /roms2/ports/pvz/last_run.log > /tmp/pvz_run.log.gz', SECS + 300))
 run('sudo systemctl start emulationstation')
 sf = s.open_sftp()
 for f in sorted(sf.listdir('/tmp')):

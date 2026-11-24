@@ -219,26 +219,75 @@ std::wstring Sexy::StringToWString(const std::string &theString)
 	return aString;
 }
 
+// R36S: inversa exacta de StringToWString (los textos del motor son Windows-1252, 1 byte por caracter).
+// Antes usaba wcstombs con el locale "C", que falla con cualquier letra no ASCII (paks en otros idiomas).
 std::string Sexy::WStringToString(const std::wstring &theString)
 {
-	size_t aRequiredLength = wcstombs( NULL, theString.c_str(), 0 );
-	if (aRequiredLength < 16384)
-	{
-		char aBuffer[16384];
-		wcstombs( aBuffer, theString.c_str(), 16384 );
-		return std::string(aBuffer);
-	}
-	else
-	{
-		DBG_ASSERTE(aRequiredLength != (size_t)-1);
-		if (aRequiredLength == (size_t)-1) return "";
+	std::string aString;
+	aString.reserve(theString.length());
+	for (size_t i = 0; i < theString.length(); ++i)
+		aString += theString[i] <= 0xFF ? (char)theString[i] : '?';
+	return aString;
+}
 
-		char* aBuffer = new char[aRequiredLength+1];
-		wcstombs( aBuffer, theString.c_str(), aRequiredLength+1 );
-		std::string aStr = aBuffer;
-		delete[] aBuffer;
-		return aStr;
+// R36S: archivos de texto de los paks GOTY en otros idiomas -> Windows-1252.
+// UTF-8 con BOM (fuentes) y UTF-16LE con BOM (LawnStrings.txt). Sin BOM se devuelve igual.
+static char CodePointToCp1252(unsigned int cp)
+{
+	static const unsigned short k1252[32] = { // 0x80-0x9F
+		0x20AC,0,0x201A,0x0192,0x201E,0x2026,0x2020,0x2021,0x02C6,0x2030,0x0160,0x2039,0x0152,0,0x017D,0,
+		0,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,0x02DC,0x2122,0x0161,0x203A,0x0153,0,0x017E,0x0178 };
+	if (cp < 0x80 || (cp >= 0xA0 && cp < 0x100))
+		return (char)cp;
+	for (int k = 0; k < 32; k++)
+		if (k1252[k] == cp)
+			return (char)(0x80 + k);
+	return '?';
+}
+
+std::string Sexy::TextFileToCp1252(const std::string& theData)
+{
+	const unsigned char* d = (const unsigned char*)theData.data();
+	size_t n = theData.size();
+	std::string aOut;
+	if (n >= 2 && d[0] == 0xFF && d[1] == 0xFE) // UTF-16LE
+	{
+		aOut.reserve(n / 2);
+		for (size_t i = 2; i + 1 < n; i += 2)
+		{
+			unsigned int cp = d[i] | (d[i + 1] << 8);
+			if (cp >= 0xD800 && cp <= 0xDFFF) { if (cp < 0xDC00) i += 2; aOut += '?'; continue; } // par sustituto: fuera de 1252
+			aOut += CodePointToCp1252(cp);
+		}
+		return aOut;
 	}
+	if (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) // UTF-8
+	{
+		aOut.reserve(n);
+		size_t i = 3;
+		while (i < n)
+		{
+			unsigned char c = d[i];
+			unsigned int cp; int extra;
+			if (c < 0x80) { aOut += (char)c; i++; continue; }
+			else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+			else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+			else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+			else { aOut += (char)c; i++; continue; } // byte suelto: dejarlo como esta
+			if (i + extra >= n) { aOut += '?'; break; } // secuencia cortada al final
+			bool ok = true;
+			for (int k = 1; k <= extra; k++)
+			{
+				if ((d[i + k] & 0xC0) != 0x80) { ok = false; break; }
+				cp = (cp << 6) | (d[i + k] & 0x3F);
+			}
+			if (!ok) { aOut += (char)c; i++; continue; }
+			i += extra + 1;
+			aOut += CodePointToCp1252(cp);
+		}
+		return aOut;
+	}
+	return theData;
 }
 
 SexyString Sexy::StringToSexyString(const std::string& theString)

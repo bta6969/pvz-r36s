@@ -13,7 +13,7 @@ s = connect(timeout=30)
 def run(c, t=900):
     _, o, _ = s.exec_command(c + ' 2>&1', timeout=t); return o.read().decode('utf-8', 'replace')
 run('pkill -9 -f ./re-plants-vs-zombies; sudo systemctl stop emulationstation; sleep 2; rm -f /tmp/pvz_frame_* /tmp/pvz_inject.log')
-cmd = (f'cd "/home/ark/Plants Vs Zombies/build"; '
+cmd = (f'cd /roms2/ports/pvz; '
        + (f'(sudo /home/ark/inject {INJ} > /tmp/pvz_inject.log 2>&1 &); ' if INJ else '')
        + f'START=$(date +%s); {ENV} PVZ_DUMP_MS={DMS} SDL_VIDEODRIVER=KMSDRM SDL_AUDIODRIVER=alsa timeout -k 5 {SECS} ./re-plants-vs-zombies > /tmp/pvz_run.log 2>&1; '
        'echo EXIT=$? after $(( $(date +%s) - START ))s; '

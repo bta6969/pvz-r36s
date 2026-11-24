@@ -8,7 +8,7 @@ def run(c, t=900):
     _, o, _ = s.exec_command(c + ' 2>&1', timeout=t); return o.read().decode('utf-8', 'replace')
 run('sudo systemctl stop emulationstation; sleep 2')
 for i in range(N):
-    out = run(f'cd "/home/ark/Plants Vs Zombies/build"; {ENV} SDL_VIDEODRIVER=KMSDRM SDL_AUDIODRIVER=alsa timeout -s INT {SECS} '
+    out = run(f'cd /roms2/ports/pvz; {ENV} SDL_VIDEODRIVER=KMSDRM SDL_AUDIODRIVER=alsa timeout -s INT {SECS} '
               'gdb -q -batch -ex "handle SIGINT stop" -ex run -ex "bt 25" -ex "thread apply all bt 12" --args ./re-plants-vs-zombies > /tmp/pvz_gdb.log 2>&1; '
               'grep -n -A60 "SIGSEGV\|SIGABRT\|SIGBUS" /tmp/pvz_gdb.log | head -120', SECS + 60)
     print(f'--- run {i}:', 'CRASH' if 'SIG' in out else 'ok')

@@ -22,7 +22,7 @@ sftp.close()
 print(run("sudo sh -c 'for c in /sys/devices/system/cpu/cpu[0-3]/cpufreq; do echo performance > $c/scaling_governor; done; "
           "for g in /sys/class/devfreq/*/governor; do echo performance > $g; done'; "
           "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor /sys/class/devfreq/*/governor; df -h / | tail -1"))
-out = run(f'cd "{REMOTE}/build" && make -j2')
+out = run(f'cd "{REMOTE}/build" && make -j2 && cp re-plants-vs-zombies /roms2/ports/pvz/ && echo "copiado a /roms2/ports/pvz"')
 print(out[-3000:])
 ssh.close()
 sys.exit(0 if 'Error' not in out else 1)

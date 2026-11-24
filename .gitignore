@@ -442,3 +442,7 @@ registry.regemu
 
 # datos de conexion a la consola (IP/clave)
 r36s_dev/console.local
+
+# carpeta del juego en ports: solo se sube el README
+ports/pvz/*
+!ports/pvz/README.txt

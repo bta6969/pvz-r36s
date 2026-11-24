@@ -146,7 +146,9 @@ bool TodStringListReadFile(const char* theFileName)
 	aFileText[aSize] = '\0';
 	if (aSuccess)
 	{
-		aSuccess = TodStringListReadItems(aFileText);
+		// R36S: LawnStrings.txt de los paks en otros idiomas viene en UTF-16 -> Windows-1252
+		std::string aText = Sexy::TextFileToCp1252(std::string(aFileText, aSize));
+		aSuccess = TodStringListReadItems(aText.c_str());
 	}
 	p_fclose(pFile);  // 关闭文件流
 	delete[] aFileText;

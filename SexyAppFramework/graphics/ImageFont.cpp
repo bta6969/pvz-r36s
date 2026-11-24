@@ -944,7 +944,8 @@ bool FontData::HandleCommand(const ListDataElement& theParams)
 				{
 					for (uint32_t i = 0; i < aPairsVector.size(); i++)
 					{
-						std::wstring aWString = UTF8StringToWString(aPairsVector[i]);
+						// R36S: el motor usa 1 byte por caracter; UTF8StringToWString tiraba excepcion con "é" etc.
+						std::wstring aWString = StringToWString(aPairsVector[i]);
 						if (aWString.length() == 2)
 						{
 							//aLayer->mCharData[(uchar) aPairsVector[i][0]].mKerningOffsets[(uchar) aPairsVector[i][1]] = anOffsetsVector[i];

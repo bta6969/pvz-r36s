@@ -1,5 +1,6 @@
 #include "DescParser.h"
 #include "paklib/PakInterface.h"
+#include "Common.h"
 
 using namespace Sexy;
 
@@ -433,11 +434,22 @@ bool DescParser::LoadDescriptor(const std::string& theFileName)
 
 	PFILE *aStream = p_fopen(theFileName.c_str(),"r");
 	if (aStream==NULL)
-		return false;	
+		return false;
+	// Leer todo; si viene en UTF-8/UTF-16 con BOM (paks GOTY en otros idiomas) pasarlo a Windows-1252
+	std::string aData;
+	{
+		char aBuf[4096];
+		size_t aRead;
+		while ((aRead = p_fread(aBuf, 1, sizeof(aBuf), aStream)) > 0)
+			aData.append(aBuf, aRead);
+	}
+	p_fclose(aStream);
+	aData = Sexy::TextFileToCp1252(aData);
+	size_t aPos = 0;
 
 	char aBuffChar = 0;
 
-	while (!p_feof(aStream))
+	while (aPos < aData.size())
 	{		
 		int aChar;
 						
@@ -457,9 +469,9 @@ bool DescParser::LoadDescriptor(const std::string& theFileName)
 			}
 			else
 			{
-				aChar = p_fgetc(aStream);
-				if (aChar==EOF)
+				if (aPos >= aData.size())
 					break;
+				aChar = (unsigned char)aData[aPos++];
 			}
 			
 			if (aChar != '\r')
@@ -547,6 +559,5 @@ bool DescParser::LoadDescriptor(const std::string& theFileName)
 	//mCurrentLine.erase();
 	mCurrentLineNum = 0;
 
-	p_fclose(aStream);
 	return !hasErrors;
 }

@@ -1,7 +1,7 @@
 # R36S (ArkOS) - estado del port
 
 Consola: los scripts leen IP/usuario/clave de `r36s_dev/console.local` (no se sube; ver `scripts/console.py`) o de `R36S_HOST`/`R36S_USER`/`R36S_PASS`. Juego compilado en `/home/ark/Plants Vs Zombies/build`.
-Launcher: `/roms/ports/Plants Vs Zombies.sh` (EmulationStation > Ports). Log: `/home/ark/pvz_last_run.log`.
+Instalado en `/roms2/ports`: `Plants Vs Zombies.sh` + carpeta `pvz/` (ejecutable, datos, partidas, `registry.regemu`, log `last_run.log`). En el proyecto: `ports/`. Fuente y build de desarrollo: `/home/ark/Plants Vs Zombies` (`push_make.py` compila y copia el ejecutable a `/roms2/ports/pvz`).
 
 ## Controles (gptokeyb, archivo `build/pvz.gptk`)
 | Boton | Accion |
@@ -189,3 +189,16 @@ botones, casillas y los destinos de la navegacion (`MY_CODE_NAV`).
   de pantalla porque la flecha se dibuja hacia abajo/derecha de la punta: antes en 799,599 quedaba fuera de pantalla.
 - Log: `MY_CODE_CURSOR: pantalla 640x480 (area de juego en 0,0), logico 800x600, cursor 0..779 x 0..569`.
 - Probado con `run_native_test.py` empujando el stick a cada borde: se queda en 0..779 x 0..569 y la flecha se ve.
+
+## Versiones de main.pak y carpeta ports (2026-11-24)
+- `scripts/test_pak.py <carpeta con main.pak y properties> <tag>`: prueba un pak como instalacion nueva (carpeta aparte
+  `/home/ark/pvz_paktest`, copia de partidas, `PVZ_TEST_MODES=0,1,16,51,61,-1`). `scripts/paklist.py <main.pak> [filtro]` lista el pak.
+- Andan: GOTY 1.2.0.1096 Steam EN, 1.2.0.1073 Origin EN, 1.2.0.1093 Origin ES/DE/FR/IT. No: ZH 1.1.0.1056 (2 bytes por
+  caracter) ni las no-GOTY (1.0.0.1051, 1.2.0.1065, ES 1.0.4/1.0.7: falta `reanim/LoadBar_sprout.reanim` y archivos GOTY).
+- Paks en otros idiomas: fuentes en UTF-8 con BOM y `LawnStrings.txt` en UTF-16LE con BOM. El motor usa 1 byte por caracter
+  (Windows-1252). `patch_utf8fonts.py` + `patch_localized_paks.py`: `Sexy::TextFileToCp1252()` (DescParser y TodStringFile),
+  kerning de ImageFont byte a byte y `WStringToString` sin `wcstombs` (fallaba con el locale "C").
+- El juego paso a `/roms2/ports/pvz/` (ejecutable, `main.pak` Steam 1096, `properties/`, partidas, `registry.regemu`,
+  `last_run.log`): 52 MB en vez de 425 MB con las carpetas extraidas (clusters de 128 KB en exFAT).
+  Backup previo: `/home/ark/pvz_save_pre_ports.tgz`; lanzador viejo: `/home/ark/pvz_launcher_pre_ports.sh`.
+- `CurUser` habia quedado en "PvZ" por una prueba del 22/11: vuelto a `@bta6969`.

@@ -4,8 +4,9 @@
 # La pantalla negra de carga muestra cada paso del arranque (OK/WARN/FAIL y tiempo) en /dev/tty0.
 # Si el juego se cierra con error, lo avisa unos segundos antes de volver a EmulationStation.
 
-GAMEDIR="/home/ark/Plants Vs Zombies/build"
-LOG="/home/ark/pvz_last_run.log"
+# El juego va en la carpeta pvz/ al lado de este .sh (p.ej. /roms2/ports/pvz o /roms/ports/pvz)
+GAMEDIR="$(cd "$(dirname "$0")" && pwd)/pvz"
+LOG="$GAMEDIR/last_run.log"
 TTY=/dev/tty0
 
 # --- pantalla de carga -------------------------------------------------------
@@ -33,8 +34,12 @@ ok
 step "Checking game files"
 cd "$GAMEDIR" 2>/dev/null
 MISSING=""
-[ -x ./re-plants-vs-zombies ] || MISSING="$MISSING executable"
-for d in images reanim sounds particles properties; do [ -d "$d" ] || MISSING="$MISSING $d"; done
+[ -f ./re-plants-vs-zombies ] || MISSING="$MISSING re-plants-vs-zombies"
+[ -d properties ] || MISSING="$MISSING properties/"
+# datos del juego: main.pak de PvZ GOTY o las carpetas ya extraidas
+if [ ! -f main.pak ]; then
+  for d in images reanim sounds particles; do [ -d "$d" ] || { MISSING="$MISSING main.pak"; break; }; done
+fi
 if [ -z "$MISSING" ]; then ok; else fail "missing:$MISSING"; fi
 
 step "Reading profiles and saved games"

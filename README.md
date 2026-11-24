@@ -5,14 +5,30 @@ No PortMaster or gptokeyb needed: the game reads the gamepad natively (R36S mapp
 
 - Software cursor moved with the left stick / D-pad, limited to the real screen size.
 - Pad mode for the lawn (D-pad moves by tiles), shovel on X, Y = pause, Select+Start = quit.
-- Launcher with a boot progress screen: `r36s_dev/Plants Vs Zombies.sh` (goes in `/roms2/ports` or `/roms/ports`).
+- Launcher with a boot progress screen: `ports/Plants Vs Zombies.sh`.
 - Extra Cheat Codes in Help (including Hidden Mini-Games), speed button, hidden mini-games unlock after Adventure.
 - Developer notes (Spanish) and test tools: `r36s_dev/`.
 
-**Game data is not included.** You need your own copy of PvZ GOTY: put `main.pak` and `properties/`
-next to the executable (see below).
+**Game data is not included.** You need your own copy of Plants vs. Zombies **GOTY** (PC).
 
-Build on the R36S itself: `cmake -B build && make -C build -j2` (`-j4` can run out of RAM).
+Tested `main.pak` versions (on the R36S, adventure, survival, mini-game, vasebreaker, I, Zombie and credits):
+
+| Version | Language | Works |
+|---|---|---|
+| GOTY 1.2.0.1096 (Steam) | English | Yes |
+| GOTY 1.2.0.1073 (Origin) | English | Yes |
+| GOTY 1.2.0.1093 (Origin) | Spanish, German, French, Italian | Yes |
+| GOTY 1.1.0.1056 | Chinese | No (needs 2-byte characters) |
+| 1.0.0.1051 / 1.2.0.1065 (not GOTY) | English | No (missing GOTY files) |
+| 1.0.4.7924 / 1.0.7.3556 (not GOTY) | Spanish | No (missing GOTY files) |
+
+The texts added by this port (cheats, options, launcher) are in English with every language.
+
+Install:
+1. Build on the R36S itself: `cmake -B build && make -C build -j2` (`-j4` can run out of RAM).
+2. Copy `build/re-plants-vs-zombies` to `ports/pvz/`.
+3. Copy `main.pak` and the `properties/` folder from your PvZ GOTY install to `ports/pvz/`.
+4. Copy the contents of `ports/` to `/roms2/ports` (or `/roms/ports`) and restart EmulationStation.
 
 ---
 
