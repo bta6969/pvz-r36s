@@ -1,3 +1,4 @@
+#include <SDL.h>
 #include "WidgetManager.h"
 #include "Widget.h"
 #include "graphics/Graphics.h"
@@ -791,6 +792,8 @@ bool WidgetManager::KeyDown(KeyCode key)
 
 	if (mFocusWidget != NULL)
 		mFocusWidget->KeyDown(key);
+	else if (mBaseModalWidget != NULL)
+		mBaseModalWidget->KeyDown(key); // dialogo modal sin foco (ESC=cancelar, ENTER=aceptar)
 	
 	return true;
 }

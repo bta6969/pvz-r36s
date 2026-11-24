@@ -1,4 +1,8 @@
+#include <map>
+#include <mutex>
 #include "SexyAppBase.h"
+#include <SDL.h>
+#include <cstdlib>
 #include "TodList.h"
 #include "TodDebug.h"
 #include "TodCommon.h"
@@ -940,6 +944,7 @@ void FixPixelsOnAlphaEdgeForBlending(Image* theImage)
 	int aDuration = std::max(aTimer.GetDuration(), 0.0);
 	if (aDuration > 20)
 	{
+		if (getenv("PVZ_PROFILE")) SDL_Log("MY_CODE_PROF: sanding '%s' %d ms", theImage->mFilePath.c_str(), aDuration);
 		TodTraceAndLog("LOADING:Long sanding '%s' %d ms on %s", theImage->mFilePath.c_str(), aDuration, gGetCurrentLevelName().c_str());
 	}
 }
@@ -1067,8 +1072,45 @@ bool TodLoadResources(const std::string& theGroup)
 
 //0x513140
 // GOTY @Patoke: 0x51D4C0
+// R36S (LOW_MEMORY): contador de usos por grupo. Cada TodLoadResources suma uno y cada TodReleaseResources
+// (destructores de Widget/CutScene/ZenGarden) resta uno; el grupo se borra recien cuando nadie lo usa.
+// Antes, al reiniciar un nivel, el tablero viejo (borrado despues de crear el nuevo) liberaba el fondo
+// que el tablero nuevo estaba usando -> segfault en Board::DrawBackdrop.
+// TodLoadResources tambien corre en el hilo de carga: el contador va protegido con un mutex.
+static std::mutex& TodResourceRefsLock()
+{
+	static std::mutex aLock;
+	return aLock;
+}
+
+static std::map<std::string, int>& TodResourceRefs()
+{
+	static std::map<std::string, int> aRefs;
+	return aRefs;
+}
+
+void TodReleaseResources(const std::string& theGroup)
+{
+	{
+		std::lock_guard<std::mutex> aGuard(TodResourceRefsLock());
+		std::map<std::string, int>& aRefs = TodResourceRefs();
+		auto anIt = aRefs.find(theGroup);
+		if (anIt != aRefs.end())
+		{
+			if (--anIt->second > 0)
+				return;
+			aRefs.erase(anIt);
+		}
+	}
+	gSexyAppBase->mResourceManager->DeleteResources(theGroup);
+}
+
 bool TodResourceManager::TodLoadResources(const std::string& theGroup)
 {
+	{
+		std::lock_guard<std::mutex> aGuard(TodResourceRefsLock());
+		TodResourceRefs()[theGroup]++;
+	}
 	if (IsGroupLoaded(theGroup))
 		return true;
 
@@ -1097,6 +1139,7 @@ bool TodResourceManager::TodLoadResources(const std::string& theGroup)
 	int aDuration = std::max(aTimer.GetDuration(), 0.0);
 	if (aDuration > 20)
 	{
+		if (getenv("PVZ_PROFILE")) SDL_Log("MY_CODE_PROF: group '%s' %d ms", theGroup.c_str(), aDuration);
 		TodTraceAndLog("LOADED: '%s' %d ms on %s", theGroup.c_str(), aDuration, gGetCurrentLevelName().c_str());
 	}
 

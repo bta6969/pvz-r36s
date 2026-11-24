@@ -35,8 +35,9 @@ public:
 	//HANDLE					mFileHandle;
 	//HANDLE					mMappingHandle;
 	void*						mDataPtr;				//+0x8：资源包中的所有数据
+	size_t						mSize;					//+0x10：资源包的大小
 
-	explicit PakCollection(size_t size) { mDataPtr = malloc(size); }
+	explicit PakCollection(size_t size) : mDataPtr(malloc(size)), mSize(mDataPtr ? size : 0) {}
 
 	~PakCollection() { free(mDataPtr); }
 };

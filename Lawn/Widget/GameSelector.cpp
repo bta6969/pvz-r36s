@@ -1373,6 +1373,8 @@ void GameSelector::ButtonDepress(int theId)
 		//	GameSelector::ShowZombatarScreen();
 		//else
 		//	LawnApp::ShowZombatarTOS();
+		// R36S: Zombatar no esta implementado (upstream lo dejo pendiente).
+		mApp->LawnMessageBox(Dialogs::DIALOG_MESSAGE, __S("Zombatar"), __S("Not available at the moment :("), __S("[DIALOG_BUTTON_OK]"), __S(""), Dialog::BUTTONS_FOOTER);
 		break;
 	case GameSelector::GameSelector_AchievementsBack: // @Patoke: seems to be unused
 		//SlideTo(0, 0);

@@ -44,9 +44,10 @@ TitleScreen::TitleScreen(LawnApp* theApp)
 	mStartButton->mUnderlineSize = 0;
 	mStartButton->mDisabled = true;
 	mStartButton->mVisible = false;
+	mWantsFocus = true;
 }
 
-//0x48D6B0¡¢0x48D6D0
+//0x48D6B0ï¿½ï¿½0x48D6D0
 TitleScreen::~TitleScreen()
 {
 	if (mStartButton)
@@ -86,6 +87,13 @@ void TitleScreen::Draw(Graphics* g)
 			TodHesitationTrace("TitleScreen First Draw");
 			mDrawnYet = true;
 		}
+
+		// Debug output
+		g->SetColor(Color::White);
+		g->DrawString("TITLESTATE_WAITING_FOR_FIRST_DRAW", 10, 10);
+		char buf[64];
+		sprintf(buf, "mDrawnYet=%d mTitleAge=%d", mDrawnYet, mTitleAge);
+		g->DrawString(buf, 10, 30);
 
 		return;
 	}
@@ -143,8 +151,36 @@ void TitleScreen::Draw(Graphics* g)
 	{
 		g->SetColor(Color::Black);
 		g->FillRect(0, 0, mWidth, mHeight);
+		g->SetColor(Color::White);
+		g->DrawString("Loading... mLoaderScreenIsLoaded=false", 10, 10);
 		return;
 	}
+
+	// Debug: Confirm Draw is called for TITLESTATE_SCREEN
+	static int drawCount = 0;
+	if (drawCount < 3) {
+		char buf[64];
+		sprintf(buf, "TITLESCREEN DRAW #%d: mTitleState=%d", drawCount, (int)mTitleState);
+		TodTraceAndLog("%s\n", buf);
+		drawCount++;
+	}
+
+	g->SetColor(Color::White);
+	g->DrawString("mLoaderScreenIsLoaded=TRUE", 10, 10);
+	g->DrawString("mTitleState=", 10, 30);
+	// Draw mTitleState as number
+	char stateStr[32];
+	sprintf(stateStr, "%d", (int)mTitleState);
+	g->DrawString(stateStr, 150, 30);
+	g->DrawString("mLoadingThreadComplete=", 10, 50);
+	sprintf(stateStr, "%d", mLoadingThreadComplete);
+	g->DrawString(stateStr, 220, 50);
+	g->DrawString("mNeedToInit=", 10, 70);
+	sprintf(stateStr, "%d", mNeedToInit);
+	g->DrawString(stateStr, 150, 70);
+	g->DrawString("mDrawnYet=", 10, 90);
+	sprintf(stateStr, "%d", mDrawnYet);
+	g->DrawString(stateStr, 150, 90);
 
 	g->DrawImage(IMAGE_TITLESCREEN, 0, 0);
 	if (mNeedToInit)
@@ -211,6 +247,17 @@ void TitleScreen::Update()
 	}
 
 	MarkDirty();
+
+	// Debug: Log state at start of Update
+	static int updateCount = 0;
+	if (updateCount < 5 || updateCount % 100 == 0) {
+		char buf[128];
+		sprintf(buf, "TITLESCREEN UPDATE: mTitleState=%d mDrawnYet=%d mTitleAge=%d mLoaderScreenIsLoaded=%d mLoadingThreadComplete=%d",
+			(int)mTitleState, mDrawnYet, mTitleAge, mLoaderScreenIsLoaded, mLoadingThreadComplete);
+		TodTraceAndLog("%s\n", buf);
+	}
+	updateCount++;
+
 	if (!mDrawnYet)
 	{
 		return;
@@ -218,6 +265,7 @@ void TitleScreen::Update()
 
 	if (mTitleState == TitleState::TITLESTATE_WAITING_FOR_FIRST_DRAW)
 	{
+		TodTraceAndLog("TITLESCREEN: Transitioning from WAITING_FOR_FIRST_DRAW to POPCAP_LOGO\n");
 		mApp->mMusic->MusicTitleScreenInit();
 		mApp->StartLoadingThread();
 
@@ -230,7 +278,7 @@ void TitleScreen::Update()
 		{
 			mTitleStateDuration = 200;
 		}
-		
+
 		mTitleStateCounter = mTitleStateDuration;
 	}
 
@@ -432,6 +480,9 @@ void TitleScreen::Update()
 		else
 		{
 			mStartButton->SetVisible(true);
+			TodTraceAndLog("TITLESCREEN: Calling SetFocus on mStartButton=%p\n", mStartButton);
+			mWidgetManager->SetFocus(mStartButton);
+			TodTraceAndLog("TITLESCREEN: After SetFocus, mFocusWidget=%p\n", mWidgetManager->mFocusWidget);
 		}
 	}
 
@@ -542,6 +593,12 @@ void TitleScreen::KeyDown(KeyCode theKey)
 {
 	if (mLoadingThreadComplete)
 	{
+		if (theKey == KeyCode::KEYCODE_ESCAPE)
+		{
+			mApp->CloseRequestAsync();
+			return;
+		}
+
 		mApp->PlaySample(Sexy::SOUND_BUTTONCLICK);
 		mApp->LoadingCompleted();
 	}

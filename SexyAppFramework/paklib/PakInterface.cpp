@@ -1,4 +1,5 @@
 #include <unistd.h>
+#include <SDL.h>
 #include "Common.h"
 #include "PakInterface.h"
 #include "fcaseopen/fcaseopen.h"
@@ -80,7 +81,7 @@ static void FixFileName(const char* theFileName, char* theUpperName)
 			*(aDest++) = toupper((uchar) c);
 			if (c == 0)
 				break;
-			lastSlash = false;				
+			lastSlash = false;
 		}
 	}
 }
@@ -126,6 +127,11 @@ bool PakInterface::AddPakFile(const std::string& theFileName)
 	aPakCollection->mDataPtr = aPtr;
 	*/
 
+	if (!aPakCollection->mDataPtr) {
+		fclose(aFileHandle);
+		return false;
+	}
+
 	if (fread(aPakCollection->mDataPtr, 1, aFileSize, aFileHandle) != aFileSize) {
         fclose(aFileHandle);
         return false;
@@ -144,7 +150,7 @@ bool PakInterface::AddPakFile(const std::string& theFileName)
 	aPakRecord->mFileName = theFileName;
 	aPakRecord->mStartPos = 0;
 	aPakRecord->mSize = aFileSize;
-	
+
 	PFILE* aFP = FOpen(theFileName.c_str(), "rb");
 	if (aFP == NULL)
 		return false;
@@ -211,7 +217,8 @@ bool PakInterface::AddPakFile(const std::string& theFileName)
 	while (aRecordItr != mPakRecordMap.end())
 	{
 		PakRecord* aPakRecord = &(aRecordItr->second);
-		if (aPakRecord->mCollection == aPakCollection)
+		// Skip the PAK file's own record (mStartPos==0 and mSize==full PAK size); only internal files get offset
+		if (aPakRecord->mCollection == aPakCollection && aPakRecord->mStartPos != 0)
 			aPakRecord->mStartPos += anOffset;
 		++aRecordItr;
 	}
@@ -228,7 +235,7 @@ PFILE* PakInterface::FOpen(const char* theFileName, const char* anAccess)
 	{
 		char anUpperName[256];
 		FixFileName(theFileName, anUpperName);
-		
+
 		PakRecordMap::iterator anItr = mPakRecordMap.find(anUpperName);
 		if (anItr != mPakRecordMap.end())
 		{
@@ -277,7 +284,7 @@ int PakInterface::FSeek(PFILE* theFile, long theOffset, int theOrigin)
 		if (theOrigin == SEEK_SET)
 			theFile->mPos = theOffset;
 		else if (theOrigin == SEEK_END)
-			theFile->mPos = theFile->mRecord->mSize - theOffset;
+			theFile->mPos = theFile->mRecord->mSize + theOffset;
 		else if (theOrigin == SEEK_CUR)
 			theFile->mPos += theOffset;
 
@@ -295,7 +302,7 @@ int PakInterface::FTell(PFILE* theFile)
 	if (theFile->mRecord != NULL)
 		return theFile->mPos;
 	else
-		return ftell(theFile->mFP);	
+		return ftell(theFile->mFP);
 }
 
 //0x5D8850
@@ -309,12 +316,26 @@ size_t PakInterface::FRead(void* thePtr, int theElemSize, int theCount, PFILE* t
 		// 取得在整个 pak 中开始读取的位置的指针
 		uchar* src = (uchar*) theFile->mRecord->mCollection->mDataPtr + theFile->mRecord->mStartPos + theFile->mPos;
 		uchar* dest = (uchar*) thePtr;
+
+
+		uchar* fileStart = (uchar*)theFile->mRecord->mCollection->mDataPtr + theFile->mRecord->mStartPos;
+		uchar* fileEnd = fileStart + theFile->mRecord->mSize;
+		uchar* collectionEnd = (uchar*)theFile->mRecord->mCollection->mDataPtr + theFile->mRecord->mCollection->mSize;
+
+		if (src < fileStart || src + aSizeBytes > fileEnd ||
+		    src < (uchar*)theFile->mRecord->mCollection->mDataPtr || src + aSizeBytes > collectionEnd)
+		{
+			SDL_Log("MY_CODE_PAK: ERROR - src pointer out of bounds! fileStart=%p, fileEnd=%p, collectionEnd=%p, src=%p, src+aSizeBytes=%p, aSizeBytes=%d",
+				fileStart, fileEnd, collectionEnd, src, src + aSizeBytes, aSizeBytes);
+			return 0;
+		}
+
 		memcpy(dest, src, aSizeBytes);
 		theFile->mPos += aSizeBytes;  // 读取完成后，移动当前读取位置的指针
 		return aSizeBytes / theElemSize;  // 返回实际读取的项数
 	}
-	
-	return fread(thePtr, theElemSize, theCount, theFile->mFP);	
+
+	return fread(thePtr, theElemSize, theCount, theFile->mFP);
 }
 
 int PakInterface::FGetC(PFILE* theFile)
@@ -324,7 +345,7 @@ int PakInterface::FGetC(PFILE* theFile)
 		for (;;)
 		{
 			if (theFile->mPos >= theFile->mRecord->mSize)
-				return EOF;		
+				return EOF;
 			char aChar = *((char*) theFile->mRecord->mCollection->mDataPtr + theFile->mRecord->mStartPos + theFile->mPos++);
 			if (aChar != '\r')
 				return (uchar) aChar;
@@ -402,16 +423,16 @@ bool PakInterface::PFindNext(PFindData* theFindData, LPWIN32_FIND_DATA lpFindFil
 		if (aStarPos != -1)
 		{
 			if (strncmp(theFindData->mFindCriteria.c_str(), aFileName, aStarPos) == 0)
-			{				
+			{
 				// First part matches
 				const char* anEndData = theFindData->mFindCriteria.c_str() + aStarPos + 1;
-				if ((*anEndData == 0) || (strcmp(anEndData, ".*") == 0) ||								
-					(strcmp(theFindData->mFindCriteria.c_str() + aStarPos + 1, 
+				if ((*anEndData == 0) || (strcmp(anEndData, ".*") == 0) ||
+					(strcmp(theFindData->mFindCriteria.c_str() + aStarPos + 1,
 					aFileName + strlen(aFileName) - (theFindData->mFindCriteria.length() - aStarPos) + 1) == 0))
 				{
 					// Matches before and after star
 					memset(lpFindFileData, 0, sizeof(WIN32_FIND_DATAA));
-					
+
 					int aLastSlashPos = (int) anItr->second.mFileName.rfind('/');
 					if (aLastSlashPos == -1)
 						strcpy(lpFindFileData->cFileName, anItr->second.mFileName.c_str());
@@ -424,8 +445,8 @@ bool PakInterface::PFindNext(PFindData* theFindData, LPWIN32_FIND_DATA lpFindFil
 
 					lpFindFileData->nFileSizeLow = aPakRecord->mSize;
 					lpFindFileData->ftCreationTime = aPakRecord->mFileTime;
-					lpFindFileData->ftLastWriteTime = aPakRecord->mFileTime;
-					lpFindFileData->ftLastAccessTime = aPakRecord->mFileTime;
+					lpFindData->ftLastWriteTime = aPakRecord->mFileTime;
+					lpFindData->ftLastAccessTime = aPakRecord->mFileTime;
 					theFindData->mLastFind = aFileName;
 
 					return true;
@@ -469,9 +490,9 @@ BOOL PakInterface::FindNextFile(HANDLE hFindFile, LPWIN32_FIND_DATA lpFindFileDa
 			return TRUE;
 
 		aFindData->mWHandle = ::FindFirstFile(aFindData->mFindCriteria.c_str(), lpFindFileData);
-		return (aFindData->mWHandle != INVALID_HANDLE_VALUE);			
+		return (aFindData->mWHandle != INVALID_HANDLE_VALUE);
 	}
-	
+
 	return ::FindNextFile(aFindData->mWHandle, lpFindFileData);
 }
 

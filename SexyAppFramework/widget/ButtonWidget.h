@@ -57,7 +57,7 @@ public:
 public:
 	ButtonWidget(int theId, ButtonListener* theButtonListener);
 	virtual ~ButtonWidget();
-	
+
 	virtual void			SetFont(_Font* theFont);
 	virtual bool			IsButtonDown();
 	virtual void			Draw(Graphics* g);
@@ -70,6 +70,8 @@ public:
 	virtual void			MouseUp(int theX, int theY) { Widget::MouseUp(theX, theY); }
 	virtual void			MouseUp(int theX, int theY, int theClickCount) { Widget::MouseUp(theX, theY, theClickCount); }
 	virtual void			MouseUp(int theX, int theY, int theBtnNum, int theClickCount);
+	virtual void			KeyDown(KeyCode theKey);
+	virtual void			KeyUp(KeyCode theKey);
 	virtual void			Update();
 };
 

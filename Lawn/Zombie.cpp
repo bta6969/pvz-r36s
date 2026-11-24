@@ -2388,7 +2388,7 @@ void Zombie::UpdateZombieJalapenoHead()
             while (mBoard->IteratePlants(aPlant))
             {
                 //Rect aPlantRect = aPlant->GetPlantRect();
-                if (aPlant->mRow == mRow && !aPlant->NotOnGround())
+                if (aPlant->mRow == mRow && !aPlant->NotOnGround() && !mBoard->PlantsInvincible())
                 {
                     mBoard->mPlantsEaten++;
                     aPlant->Die();
@@ -2400,7 +2400,7 @@ void Zombie::UpdateZombieJalapenoHead()
         while (mBoard->IteratePlants(aPlant))
         {
             //Rect aPlantRect = aPlant->GetPlantRect();
-            if (aPlant->mRow == mRow && !aPlant->NotOnGround())
+            if (aPlant->mRow == mRow && !aPlant->NotOnGround() && !mBoard->PlantsInvincible())
             {
                 mBoard->mPlantsEaten++;
                 aPlant->Die();
@@ -4241,6 +4241,7 @@ void Zombie::UpdateBurn()
 }
 
 //0x52AE60
+extern bool gCheatFreezeZombies; // R36S: Board.cpp
 void Zombie::Update()
 {
     TOD_ASSERT(!mDead);
@@ -4258,6 +4259,14 @@ void Zombie::Update()
     else if (mApp->mGameScene == GameScenes::SCENE_PLAYING || !IsOnBoard() || mFromWave == Zombie::ZOMBIE_WAVE_WINNER)
     {
         doUpdate = true;
+    }
+
+    // R36S: Cheat Codes "Freeze Zombies" (solo en el pasto, para que el nivel pueda terminar)
+    if (doUpdate && gCheatFreezeZombies && IsOnBoard() && mApp->mGameScene == GameScenes::SCENE_PLAYING && !mApp->IsIZombieLevel() &&
+        !mMindControlled && !IsDeadOrDying() && mPosX < 720.0f && CanBeFrozen())
+    {
+        if (mIceTrapCounter == 0) HitIceTrap();
+        else if (mIceTrapCounter < 60) mIceTrapCounter = 300;
     }
 
     if (doUpdate)
@@ -7095,7 +7104,8 @@ void Zombie::EatPlant(Plant* thePlant)
         }
     }
 
-    thePlant->mPlantHealth -= DAMAGE_PER_EAT;
+    if (!mBoard->PlantsInvincible()) // R36S: Invincible Plants
+        thePlant->mPlantHealth -= DAMAGE_PER_EAT;
     thePlant->mRecentlyEatenCountdown = 50;
     if (mApp->IsIZombieLevel() && mJustGotShotCounter < -500)
     {
@@ -7276,6 +7286,7 @@ bool Zombie::TrySpawnLevelAward()
 }
 
 //0x530170
+extern bool gCheatMoneyRain; // R36S: Board.cpp
 void Zombie::DropLoot()
 {
     if (!IsOnBoard())
@@ -7317,6 +7328,8 @@ void Zombie::DropLoot()
     {
         mBoard->DropLootPiece(aCenterX, aCenterY, aZombieValue);
     }
+    if (gCheatMoneyRain) // R36S: Cheat Codes "Money Rain"
+        mBoard->AddCoin(aCenterX - 20, aCenterY, CoinType::COIN_GOLD, CoinMotion::COIN_MOTION_COIN);
 }
 
 //0x5302F0
@@ -7991,6 +8004,9 @@ void Zombie::TakeDamage(int theDamage, unsigned int theDamageFlags)
     if (mZombiePhase == ZombiePhase::PHASE_JACK_IN_THE_BOX_POPPING || IsDeadOrDying())
         return;
 
+    // R36S: Cheat Codes "One-Hit Kills"
+    if (gCheatOneHitKills && theDamage > 0 && !mMindControlled && !mApp->IsIZombieLevel())
+        theDamage = 1000000;
     int aDamageRemaining = theDamage;
 
     if (IsFlying())

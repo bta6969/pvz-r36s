@@ -108,7 +108,7 @@ CutScene::~CutScene()
 
 #ifdef LOW_MEMORY
 	for (std::string& resource : mLoadedResourceNames)
-		mApp->mResourceManager->DeleteResources(resource.c_str());
+		TodReleaseResources(resource);
 #endif
 }
 

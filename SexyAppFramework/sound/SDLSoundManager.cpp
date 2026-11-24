@@ -31,7 +31,7 @@ SDLSoundManager::SDLSoundManager()
 		return;
     }
 
-	if (Mix_OpenAudio(44100, AUDIO_S16SYS, 2, 2048))
+	if (Mix_OpenAudio(44100, AUDIO_S16SYS, 2, 8192))
 	{
 		printf("Failed to initialize SDL mixer\n");
 		return;

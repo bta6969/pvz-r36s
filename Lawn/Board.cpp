@@ -1,5 +1,6 @@
 #include <time.h>
 #include <SDL.h>
+#include <vector>
 #include "ZenGarden.h"
 #include "BoardInclude.h"
 #include "System/Music.h"
@@ -19,6 +20,7 @@
 #include "../Sexy.TodLib/Attachment.h"
 #include "../Sexy.TodLib/Reanimator.h"
 #include "widget/Dialog.h"
+#include <SDL.h>
 #include "misc/MTRand.h"
 #include "../Sexy.TodLib/TodParticle.h"
 //#include "graphics/SysFont.h"
@@ -34,12 +36,31 @@
 #include "misc/PerfTimer.h"
 #include "Widget/AchievementsScreen.h"
 
+void GamepadBoard_Draw(Board* theBoard, Sexy::Graphics* g); // R36S: definido al final del archivo
+
 //#define SEXY_MEMTRACE
 //#include "../SexyAppFramework/memmgr.h"
 
 bool gShownMoreSunTutorial = false;
 
 //0x407B50
+// R36S: velocidad del juego en medios: 2 = x1, 3 = x1.5, 4 = x2, 6 = x3. LawnApp::UpdateFrames
+// hace gGameSpeed/2 updates por cuadro en promedio (x1.5 alterna 1 y 2)
+// mientras se juega. Global para que se mantenga entre niveles.
+int gGameSpeed = 2;
+
+// R36S: trucos del dialogo Cheat Codes (Help del menu). Duran la sesion, como los codigos.
+bool gCheatUnlimitedSun = false, gCheatInstantRecharge = false, gCheatInvinciblePlants = false;
+bool gCheatOneHitKills = false, gCheatAutoCollect = false, gCheatFreeShop = false;
+bool gCheatPlantAnywhere = false, gCheatFreezeZombies = false, gCheatMultiPlants = false;
+bool gCheatFastPlants = false, gCheatSunRain = false, gCheatMoneyRain = false, gCheatInfiniteMowers = false;
+bool gCheatNoZombieWaves = false, gCheatHitboxes = false;
+
+static SexyString GameSpeedLabel()
+{
+	return gGameSpeed % 2 ? StrFormat("x%d.5", gGameSpeed / 2) : StrFormat("x%d", gGameSpeed / 2);
+}
+
 // GOTY @Patoke: 0x40A3C0
 Board::Board(LawnApp* theApp)
 {
@@ -168,6 +189,7 @@ Board::Board(LawnApp* theApp)
 	mMenuButton = new GameButton(0);
 	mMenuButton->mDrawStoneButton = true;
 	mStoreButton = nullptr;
+	mSpeedButton = nullptr;
 	mIgnoreMouseUp = false;
 
 	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN || mApp->mGameMode == GameMode::GAMEMODE_TREE_OF_WISDOM)
@@ -186,6 +208,12 @@ Board::Board(LawnApp* theApp)
 	{
 		mMenuButton->SetLabel(__S("[MENU_BUTTON]"));
 		mMenuButton->Resize(681, -10, 117, 46);
+
+		// R36S: boton de velocidad a la izquierda de Menu; la velocidad se mantiene entre niveles
+		mSpeedButton = new GameButton(2);
+		mSpeedButton->mDrawStoneButton = true;
+		mSpeedButton->Resize(606, -10, 77, 46);
+		mSpeedButton->SetLabel(GameSpeedLabel());
 	}
 
 	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_LAST_STAND)
@@ -208,6 +236,18 @@ Board::Board(LawnApp* theApp)
 	}
 }
 
+// R36S: el boton de velocidad se ve solo jugando y cuando el boton Menu tambien se ve
+// R36S: Invincible Plants no aplica en I, Zombie (ahi las plantas son el rival)
+bool Board::PlantsInvincible()
+{
+	return gCheatInvinciblePlants && !mApp->IsIZombieLevel();
+}
+
+bool Board::SpeedButtonVisible()
+{
+	return !mMenuButton->mBtnNoDraw && mApp->mGameScene == GameScenes::SCENE_PLAYING;
+}
+
 //0x408670、0x408690
 Board::~Board()
 {
@@ -223,6 +263,7 @@ Board::~Board()
 	{
 		delete mStoreButton;
 	}
+	delete mSpeedButton;
 	mZombies.DataArrayDispose();
 	mPlants.DataArrayDispose();
 	mProjectiles.DataArrayDispose();
@@ -2842,6 +2883,24 @@ PlantingReason Board::CanPlantAt(int theGridX, int theGridY, SeedType theSeedTyp
 		return PlantingReason::PLANTING_NOT_HERE;
 	}
 
+	// R36S: Cheat Codes "Plant Anywhere": cualquier celda, tambien encima de otra planta.
+	// Se respetan las reglas propias de cada minijuego (Challenge::CanPlantAt) y las plantas que no
+	// tienen sentido sin su objetivo (Grave Buster sin tumba, Coffee Bean sin hongo dormido, mejoras sin base).
+	static bool aInAnywhere = false;
+	if (gCheatPlantAnywhere && !aInAnywhere && mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN && !Challenge::IsZombieSeedType(theSeedType))
+	{
+		aInAnywhere = true;
+		PlantingReason aNormal = CanPlantAt(theGridX, theGridY, theSeedType);
+		aInAnywhere = false;
+		if (aNormal == PlantingReason::PLANTING_OK) return aNormal;
+		if (mChallenge->CanPlantAt(theGridX, theGridY, theSeedType) != PlantingReason::PLANTING_OK) return aNormal;
+		if (mGridSquareType[theGridX][theGridY] == GridSquareType::GRIDSQUARE_NONE || theGridY >= (StageHas6Rows() ? 6 : 5)) return aNormal; // fila que no existe en este escenario
+		if (aNormal == PlantingReason::PLANTING_ONLY_ON_GRAVES || aNormal == PlantingReason::PLANTING_NEEDS_SLEEPING ||
+			aNormal == PlantingReason::PLANTING_NEEDS_UPGRADE)
+			return aNormal;
+		return PlantingReason::PLANTING_OK;
+	}
+
 	// 从关卡玩法上，判断能否种植
 	PlantingReason aReason = mChallenge->CanPlantAt(theGridX, theGridY, theSeedType);
 	if (aReason != PlantingReason::PLANTING_OK || Challenge::IsZombieSeedType(theSeedType))
@@ -3665,7 +3724,7 @@ void Board::UpdateToolTip()
 	int aPlantCost = GetCurrentPlantCost(aSeedPacket->mPacketType, aSeedPacket->mImitaterType);
 	if (mApp->mEasyPlantingCheat)
 	{
-		mToolTip->SetWarningText(__S("FREE_PLANTING_CHEAT"));
+		mToolTip->SetWarningText(__S("[FREE_PLANTING_CHEAT]"));
 	}
 	else if (!aSeedPacket->mActive && (gLawnApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_BEGHOULED || gLawnApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_BEGHOULED_TWIST))
 	{
@@ -3880,7 +3939,7 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 		else if (aReason == PlantingReason::PLANTING_NOT_ON_ART)
 		{
 			SexyString aSeedName = Plant::GetNameString(mChallenge->GetArtChallengeSeed(aGridX, aGridY), SeedType::SEED_NONE);
-			SexyString aMessage = TodReplaceString(__S("ADVICE_WRONG_ART_TYPE"), __S("{SEED}"), aSeedName);
+			SexyString aMessage = TodReplaceString(__S("[ADVICE_WRONG_ART_TYPE]"), __S("{SEED}"), aSeedName);
 			DisplayAdvice(aMessage, MessageStyle::MESSAGE_STYLE_HINT_FAST, AdviceType::ADVICE_PLANT_WRONG_ART_TYPE);
 		}
 		else if (aReason == PlantingReason::PLANTING_NEEDS_POT)
@@ -4063,12 +4122,25 @@ void Board::MouseDownWithPlant(int x, int y, int theClickCount)
 	}
 	
 	// 柱子关卡中，一列种植
-	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_COLUMN)
+	// R36S: Cheat Codes "Multi Plants": lo mismo en cualquier nivel (semillas de la barra o de monedas)
+	bool aMultiPlants = gCheatMultiPlants && mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN &&
+		(mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK || mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN);
+	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_COLUMN || aMultiPlants)
 	{
 		for (int aRow = 0; aRow < MAX_GRID_SIZE_Y; aRow++)
 		{
 			if (aRow == aGridY || CanPlantAt(aGridX, aRow, aPlantingSeedType) != PlantingReason::PLANTING_OK)
 				continue;
+			if (aMultiPlants)
+			{
+				// mejoras (Gatling Pea, Twin Sunflower...) y Cattail reemplazan a la planta de abajo, como en la fila clicada
+				PlantsOnLawn aRowPlants;
+				GetPlantsOnLawn(aGridX, aRow, &aRowPlants);
+				if (aRowPlants.mNormalPlant && aRowPlants.mNormalPlant->IsUpgradableTo(aPlantingSeedType))
+					aRowPlants.mNormalPlant->Die();
+				else if (aPlantingSeedType == SeedType::SEED_CATTAIL && aRowPlants.mUnderPlant && aRowPlants.mUnderPlant->mSeedType == SeedType::SEED_LILYPAD)
+					aRowPlants.mUnderPlant->Die();
+			}
 
 			if (aPlantingSeedType == SeedType::SEED_WALLNUT || aPlantingSeedType == SeedType::SEED_TALLNUT)
 			{
@@ -4334,6 +4406,11 @@ bool Board::MouseHitTest(int x, int y, HitResult* theHitResult)
 		theHitResult->mObjectType = GameObjectType::OBJECT_TYPE_STORE_BUTTON;
 		return true;
 	}
+	else if (mSpeedButton && SpeedButtonVisible() && mSpeedButton->IsMouseOver() && CanInteractWithBoardButtons())
+	{
+		theHitResult->mObjectType = GameObjectType::OBJECT_TYPE_MENU_BUTTON;
+		return true;
+	}
 
 	Rect aShovelButtonRect = GetShovelButtonRect();
 	if (mSeedBank->MouseHitTest(x, y, theHitResult))
@@ -4583,6 +4660,10 @@ void Board::MouseDown(int x, int y, int theClickCount)
 	{
 		mApp->PlaySample(Sexy::SOUND_GRAVEBUTTON);
 	}
+	else if (mSpeedButton && SpeedButtonVisible() && mSpeedButton->IsMouseOver() && CanInteractWithBoardButtons() && theClickCount > 0)
+	{
+		mApp->PlaySample(Sexy::SOUND_GRAVEBUTTON);
+	}
 	else if (mStoreButton && mStoreButton->IsMouseOver() && CanInteractWithBoardButtons() && theClickCount > 0)
 	{
 		if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN || mApp->mGameMode == GameMode::GAMEMODE_TREE_OF_WISDOM)
@@ -4816,6 +4897,15 @@ void Board::MouseUp(int x, int y, int theClickCount)
 				mApp->mBoardResult = BoardResult::BOARDRESULT_QUIT;
 				mApp->DoBackToMain();
 			}
+		}
+		else if (mSpeedButton && SpeedButtonVisible() && mSpeedButton->IsMouseOver())
+		{
+			// x1 -> x1.5 -> x2 -> x3 -> x1
+			gGameSpeed = gGameSpeed == 2 ? 3 : gGameSpeed == 3 ? 4 : gGameSpeed == 4 ? 6 : 2;
+			mSpeedButton->SetLabel(GameSpeedLabel());
+			mSpeedButton->mIsOver = false;
+			mSpeedButton->mIsDown = false;
+			mApp->PlaySample(Sexy::SOUND_TAP);
 		}
 		else if(mStoreButton && mStoreButton->IsMouseOver())
 		{
@@ -5402,7 +5492,7 @@ bool Board::HasLevelAwardDropped()
 //0x413A70
 void Board::UpdateSunSpawning()
 {
-	if (StageIsNight() || 
+	if ((StageIsNight() && !gCheatSunRain) || 
 		HasLevelAwardDropped() || 
 		mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_RAINING_SEEDS || 
 		mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ICE || 
@@ -5427,6 +5517,8 @@ void Board::UpdateSunSpawning()
 		}
 	}
 
+	// R36S: Cheat Codes "Sun Rain"
+	if (gCheatSunRain && mSunCountDown > 60) mSunCountDown = 60;
 	mSunCountDown--;
 	if (mSunCountDown != 0)
 		return;
@@ -5481,6 +5573,10 @@ void Board::UpdateZombieSpawning()
 		return;
 
 	if (HasLevelAwardDropped())
+		return;
+
+	// R36S: Cheat Codes "No Zombie Waves" (se congela el contador de oleadas)
+	if (gCheatNoZombieWaves && mApp->mGameScene == GameScenes::SCENE_PLAYING)
 		return;
 
 	if (mRiseFromGraveCounter > 0)
@@ -5871,6 +5967,8 @@ void Board::SetTutorialState(TutorialState theTutorialState)
 //0x415920
 void Board::UpdateGame()
 {
+	if (gCheatUnlimitedSun && mSunMoney < 9990)
+		mSunMoney = 9990; // R36S: Unlimited Sun
 	UpdateGameObjects();
 	if (StageHasFog() && mFogBlownCountDown > 0)
 	{
@@ -5938,6 +6036,10 @@ void Board::Update()
 
 	Widget::Update();
 	MarkDirty();
+	// SDL/KMSDRM no envia eventos de foco de ventana: si el foco quedo en NULL (p.ej. al cerrar
+	// un dialogo o quitar el GameSelector) y no hay modal, devolverlo al tablero para que ESC/teclas lleguen.
+	if (mWidgetManager && mWidgetManager->mFocusWidget == nullptr && mWidgetManager->mBaseModalWidget == nullptr)
+		mWidgetManager->SetFocus(this);
 
 	mCutScene->Update();
 	UpdateMousePosition();
@@ -5968,6 +6070,17 @@ void Board::Update()
 	{
 		mStoreButton->mDisabled = aDisabled;
 		mStoreButton->Update();
+	}
+	if (mSpeedButton)
+	{
+		// al lado de Menu si la pala deja lugar (hasta 8 casillas); si no, debajo de Menu
+		Rect aShovel = GetShovelButtonRect();
+		if (aShovel.mX + aShovel.mWidth > 604)
+			mSpeedButton->Resize(721, 26, 77, 46);
+		else
+			mSpeedButton->Resize(606, -10, 77, 46);
+		mSpeedButton->mDisabled = aDisabled || !SpeedButtonVisible();
+		mSpeedButton->Update();
 	}
 
 	mApp->mEffectSystem->Update();
@@ -6708,6 +6821,7 @@ void Board::DrawGameObjects(Graphics* g)
 		
 		case RenderObjectType::RENDER_ITEM_TOP_UI:
 			DrawUITop(g);
+			GamepadBoard_Draw(this, g); // R36S: cuadro amarillo del modo joystick
 			break;
 			
 		case RenderObjectType::RENDER_ITEM_FOG:
@@ -7340,7 +7454,7 @@ void Board::DrawDebugText(Graphics* g)
 //0x419AE0
 void Board::DrawDebugObjectRects(Graphics* g)
 {
-	if (mDebugTextMode != DebugTextMode::DEBUG_TEXT_COLLISION)
+	if (mDebugTextMode != DebugTextMode::DEBUG_TEXT_COLLISION && !gCheatHitboxes) // R36S: Cheat Codes "Show Hitboxes"
 		return;
 
 	{
@@ -7444,6 +7558,8 @@ void Board::DrawTopRightUI(Graphics* g)
 	}
 	mMenuButton->Draw(g);
 	g->SetColorizeImages(false);
+	if (mSpeedButton && SpeedButtonVisible())
+		mSpeedButton->Draw(g);
 
 	if (mStoreButton && mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_LAST_STAND)
 	{
@@ -9503,7 +9619,7 @@ void Board::KillAllPlantsInRadius(int theX, int theY, int theRadius)
 	Plant* aPlant = nullptr;
 	while (IteratePlants(aPlant))
 	{
-		if (GetCircleRectOverlap(theX, theY, theRadius, aPlant->GetPlantRect()))
+		if (GetCircleRectOverlap(theX, theY, theRadius, aPlant->GetPlantRect()) && !PlantsInvincible())
 		{
 			mPlantsEaten++;
 			aPlant->Die();
@@ -10079,3 +10195,428 @@ bool Board::IsZombieTypeSpawnedOnly(ZombieType theZombieType)
 
 
 
+
+
+// =====================================================================================
+// R36S: modo joystick (estilo consola). Activado desde Opciones ("Gamepad").
+// Mientras se juega en el tablero (sin dialogos ni pausa) no se usa el cursor:
+//   D-pad / stick izquierdo = mover el cuadro amarillo por las casillas
+//   L1 / R1 = semilla anterior / siguiente, A = accion (juntar sol/moneda de la casilla o plantar),
+//   X = pala (de nuevo X la suelta). B/Start siguen abriendo el menu (ESC via gptokeyb).
+// Las acciones se hacen con clics simulados en el centro de la casilla, asi funciona igual que el mouse.
+// =====================================================================================
+namespace Sexy
+{
+	bool GetGamepadMode();               // platform/pc/Input.cpp
+	void SetGamepadMode(bool theOn);     // platform/pc/Input.cpp
+	void SetVirtualCursor(int x, int y); // platform/pc/Input.cpp
+}
+
+static int gPadCol = 2, gPadRow = 2, gPadSeed = -1;
+static bool gPadInBank = false; // D-pad arriba desde la fila 0: el cuadro pasa a la barra de semillas
+
+// Escenas donde se juega sobre el tablero: partida y la intro del nivel (tutoriales como el de la pala),
+// solo con Dave hablando o en el tutorial de la pala (paneo y eleccion de semillas siguen con cursor).
+static bool GamepadSceneOk()
+{
+	if (gLawnApp->mGameScene == GameScenes::SCENE_PLAYING)
+		return true;
+	Board* aBoard = gLawnApp->mBoard;
+	return gLawnApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO && aBoard && aBoard->mCutScene &&
+		(aBoard->mCutScene->IsInShovelTutorial() || aBoard->mCutScene->IsShowingCrazyDave());
+}
+
+static bool gPadBoardFree = false;      // R2: cursor libre sobre el tablero
+static Board* gPadFreeBoard = nullptr;
+
+static Board* GamepadBoard()
+{
+	if (!Sexy::GetGamepadMode() || !gLawnApp)
+		return nullptr;
+	Board* aBoard = gLawnApp->mBoard;
+	if (aBoard != gPadFreeBoard) { gPadBoardFree = false; gPadFreeBoard = aBoard; }
+	if (gPadBoardFree)
+		return nullptr;
+	if (!aBoard || !GamepadSceneOk() || aBoard->mPaused)
+		return nullptr;
+	if (gLawnApp->GetDialogCount() > 0 || gLawnApp->mWidgetManager->mBaseModalWidget != nullptr)
+		return nullptr;
+	return aBoard;
+}
+
+// X en modo Cursor: agarrar / soltar la pala (la pala sigue a la flecha). Devuelve true si lo manejo.
+bool GamepadBoard_CursorShovel()
+{
+	if (Sexy::GetGamepadMode() || !gLawnApp)
+		return false;
+	Board* aBoard = gLawnApp->mBoard;
+	if (!aBoard || !GamepadSceneOk() || aBoard->mPaused)
+		return false;
+	if (gLawnApp->GetDialogCount() > 0 || gLawnApp->mWidgetManager->mBaseModalWidget != nullptr)
+		return false;
+	if (aBoard->mCursorObject->mCursorType == CursorType::CURSOR_TYPE_SHOVEL)
+		aBoard->RefreshSeedPacketFromCursor();
+	else if (aBoard->mShowShovel || (aBoard->mCutScene && aBoard->mCutScene->IsInShovelTutorial()))
+	{
+		aBoard->RefreshSeedPacketFromCursor();
+		aBoard->PickUpTool(GameObjectType::OBJECT_TYPE_SHOVEL);
+	}
+	return true;
+}
+
+bool GamepadBoard_Active()
+{
+	return GamepadBoard() != nullptr;
+}
+
+// L3 / R3: alterna modo Cursor <-> modo Pad en cualquier pantalla (se guarda en el registro)
+void GamepadBoard_ToggleMode()
+{
+	bool aOn = !Sexy::GetGamepadMode();
+	Sexy::SetGamepadMode(aOn);
+	gPadBoardFree = false;
+	gPadInBank = false;
+	if (gLawnApp) gLawnApp->PlaySample(Sexy::SOUND_TAP);
+	static const bool aLog = getenv("PVZ_PROFILE") != NULL;
+	if (aLog) SDL_Log("MY_CODE_PAD: L3/R3 -> modo %s", aOn ? "Pad" : "Cursor");
+}
+
+static void GamepadSelectSeed(Board* theBoard, int theDir);
+
+// L2 / R2 en modo Pad: semilla anterior / siguiente
+void GamepadBoard_SeedStep(int theDir)
+{
+	Board* aBoard = GamepadBoard();
+	if (aBoard) GamepadSelectSeed(aBoard, theDir);
+}
+
+// (sin uso desde que L3/R3 cambian de modo) alterna entre el cuadro amarillo y el cursor libre
+bool GamepadBoard_ToggleFree()
+{
+	if (!gLawnApp || !gLawnApp->mBoard) return false;
+	if (gPadBoardFree) { gPadBoardFree = false; return true; }
+	if (GamepadBoard()) { gPadBoardFree = true; gPadFreeBoard = gLawnApp->mBoard; return true; }
+	return false;
+}
+
+void GamepadBoard_Debug()
+{
+	Board* b = gLawnApp ? gLawnApp->mBoard : nullptr;
+	SDL_Log("MY_CODE_PAD: mode=%d board=%p sceneok=%d paused=%d dialogs=%d modal=%p", (int)Sexy::GetGamepadMode(), (void*)b, gLawnApp ? (int)GamepadSceneOk() : -1,
+		b ? (int)b->mPaused : -1, gLawnApp ? gLawnApp->GetDialogCount() : -1, gLawnApp ? (void*)gLawnApp->mWidgetManager->mBaseModalWidget : nullptr);
+}
+
+static int GamepadRows(Board* theBoard)
+{
+	return theBoard->StageHas6Rows() ? 6 : 5;
+}
+
+static Rect GamepadCellRect(Board* theBoard, int theCol, int theRow)
+{
+	int x = theBoard->GridToPixelX(theCol, theRow);
+	int y = theBoard->GridToPixelY(theCol, theRow);
+	int h = theBoard->StageHas6Rows() ? 85 : 100;
+	// Piscina (dia y niebla): las filas logicas son de 85 px desde y=80, pero el fondo dibuja
+	// pasto 86-262, agua 262-445 y pasto 445-600. El cuadro sigue al dibujo; el centro de cada
+	// fila visual cae dentro de su fila logica, asi el clic del Pad planta en la misma casilla.
+	if (theBoard->StageHasPool() && gLawnApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN && theRow >= 0 && theRow < 6)
+	{
+		static const int aPoolRowY[7] = { 86, 174, 262, 353, 445, 523, 600 };
+		return Rect(x, aPoolRowY[theRow], 80, aPoolRowY[theRow + 1] - aPoolRowY[theRow]);
+	}
+	if (theRow + 1 < GamepadRows(theBoard))
+		h = theBoard->GridToPixelY(theCol, theRow + 1) - y;
+	return Rect(x, y, 80, h);
+}
+
+static bool GamepadPacketOk(Board* theBoard, int theIndex)
+{
+	SeedBank* aBank = theBoard->mSeedBank;
+	return aBank && theIndex >= 0 && theIndex < aBank->mNumPackets && aBank->mSeedPackets[theIndex].mPacketType != SeedType::SEED_NONE;
+}
+
+// Rectangulo del paquete en coordenadas del tablero (en la cinta transportadora se mueve con mOffsetX)
+static Rect GamepadPacketRect(Board* theBoard, int theIndex)
+{
+	SeedBank* aBank = theBoard->mSeedBank;
+	SeedPacket& aPacket = aBank->mSeedPackets[theIndex];
+	return Rect(aBank->mX + aPacket.mX + aPacket.mOffsetX, aBank->mY + aPacket.mY, aPacket.mWidth, aPacket.mHeight);
+}
+
+static void GamepadSyncMouse(Board* theBoard)
+{
+	if (gPadInBank)
+	{
+		if (GamepadPacketOk(theBoard, gPadSeed))
+		{
+			Rect r = GamepadPacketRect(theBoard, gPadSeed);
+			Sexy::SetVirtualCursor(theBoard->mX + r.mX + r.mWidth / 2, theBoard->mY + r.mY + r.mHeight / 2);
+			return;
+		}
+		gPadInBank = false;
+	}
+	gPadRow = std::max(0, std::min(GamepadRows(theBoard) - 1, gPadRow));
+	gPadCol = std::max(0, std::min(MAX_GRID_SIZE_X - 1, gPadCol));
+	Rect aCell = GamepadCellRect(theBoard, gPadCol, gPadRow);
+	Sexy::SetVirtualCursor(theBoard->mX + aCell.mX + aCell.mWidth / 2, theBoard->mY + aCell.mY + aCell.mHeight / 2);
+}
+
+static void GamepadClickAt(int theX, int theY)
+{
+	Sexy::WidgetManager* aWM = gLawnApp->mWidgetManager;
+	Sexy::SetVirtualCursor(theX, theY);
+	aWM->MouseDown(theX, theY, 1);
+	aWM->MouseUp(theX, theY, 1);
+}
+
+void GamepadBoard_Move(int theDX, int theDY)
+{
+	Board* aBoard = GamepadBoard();
+	if (!aBoard) return;
+	SeedBank* aBank = aBoard->mSeedBank;
+	if (gPadInBank)
+	{
+		if (theDY > 0) gPadInBank = false; // abajo: volver al pasto
+		else if (theDX != 0 && aBank)
+		{
+			int n = aBank->mNumPackets;
+			for (int aTry = 0, i = gPadSeed; aTry < n; aTry++)
+			{
+				i += theDX;
+				if (i < 0 || i >= n) break; // sin vuelta: queda en el extremo
+				if (GamepadPacketOk(aBoard, i)) { gPadSeed = i; break; }
+			}
+		}
+		GamepadSyncMouse(aBoard);
+		return;
+	}
+	if (gPadRow == 0 && theDY < 0 && aBank)
+	{
+		// arriba desde la primera fila: entrar a la barra de semillas, al paquete mas cercano en X
+		Rect aCell = GamepadCellRect(aBoard, gPadCol, 0);
+		int aBest = -1, aBestDist = 0;
+		for (int i = 0; i < aBank->mNumPackets; i++)
+		{
+			if (!GamepadPacketOk(aBoard, i)) continue;
+			Rect r = GamepadPacketRect(aBoard, i);
+			int aDist = std::abs(r.mX + r.mWidth / 2 - (aCell.mX + aCell.mWidth / 2));
+			if (aBest < 0 || aDist < aBestDist) { aBest = i; aBestDist = aDist; }
+		}
+		if (aBest >= 0)
+		{
+			gPadSeed = aBest;
+			gPadInBank = true;
+			GamepadSyncMouse(aBoard);
+			return;
+		}
+	}
+	gPadCol += theDX;
+	gPadRow += theDY;
+	GamepadSyncMouse(aBoard);
+	static const bool aLog = getenv("PVZ_PROFILE") != NULL;
+	if (aLog) SDL_Log("MY_CODE_PAD: casilla %d,%d", gPadCol, gPadRow);
+}
+
+// Llamado cuando se entra al modo (para que el cursor quede en la casilla)
+void GamepadBoard_Sync()
+{
+	Board* aBoard = GamepadBoard();
+	if (aBoard) GamepadSyncMouse(aBoard);
+}
+
+static void GamepadClickAt(int theX, int theY);
+
+// Jardin zen / arbol de la sabiduria: sin paquetes, L1/R1 recorren las herramientas de arriba
+static void GamepadSelectTool(Board* theBoard, int theDir)
+{
+	static int aToolIndex = -1;
+	std::vector<Rect> aRects;
+	for (int t = GameObjectType::OBJECT_TYPE_WATERING_CAN; t <= GameObjectType::OBJECT_TYPE_NEXT_GARDEN; t++)
+	{
+		if (!theBoard->CanUseGameObject((GameObjectType)t)) continue;
+		Rect aRect = theBoard->GetShovelButtonRect();
+		theBoard->GetZenButtonRect((GameObjectType)t, aRect);
+		aRects.push_back(aRect);
+	}
+	if (aRects.empty()) return;
+	int n = (int)aRects.size();
+	aToolIndex = aToolIndex < 0 ? (theDir > 0 ? 0 : n - 1) : (aToolIndex + theDir + n) % n;
+	if (aToolIndex >= n) aToolIndex = 0;
+	theBoard->RefreshSeedPacketFromCursor(); // reactiva el paquete que estaba en la mano (ClearCursor solo lo dejaba apagado para siempre)
+	const Rect& r = aRects[aToolIndex];
+	GamepadClickAt(theBoard->mX + r.mX + r.mWidth / 2, theBoard->mY + r.mY + r.mHeight / 2);
+}
+
+static void GamepadSelectSeed(Board* theBoard, int theDir)
+{
+	SeedBank* aBank = theBoard->mSeedBank;
+	bool aHasPackets = false;
+	if (aBank)
+		for (int i = 0; i < aBank->mNumPackets; i++)
+			if (aBank->mSeedPackets[i].mPacketType != SeedType::SEED_NONE) aHasPackets = true;
+	if (!aHasPackets)
+	{
+		GamepadSelectTool(theBoard, theDir);
+		GamepadSyncMouse(theBoard);
+		return;
+	}
+	int n = aBank->mNumPackets;
+	for (int aTry = 0; aTry < n; aTry++)
+	{
+		gPadSeed = gPadSeed < 0 ? (theDir > 0 ? 0 : n - 1) : (gPadSeed + theDir + n) % n;
+		if (aBank->mSeedPackets[gPadSeed].mPacketType != SeedType::SEED_NONE)
+			break;
+	}
+	SeedPacket& aPacket = aBank->mSeedPackets[gPadSeed];
+	if (aPacket.mPacketType == SeedType::SEED_NONE) return;
+	gPadInBank = false;
+	theBoard->RefreshSeedPacketFromCursor();
+	aPacket.MouseDown(0, 0, 1);
+	GamepadSyncMouse(theBoard);
+}
+
+void GamepadBoard_Button(int theButton)
+{
+	Board* aBoard = GamepadBoard();
+	if (!aBoard) return;
+	GamepadSyncMouse(aBoard);
+	Rect aCell = GamepadCellRect(aBoard, gPadCol, gPadRow);
+	int cx = aBoard->mX + aCell.mX + aCell.mWidth / 2, cy = aBoard->mY + aCell.mY + aCell.mHeight / 2;
+
+	static const bool aLog = getenv("PVZ_PROFILE") != NULL;
+	if (aLog)
+	{
+		SDL_Log("MY_CODE_PAD: boton %d en casilla %d,%d cursor=%d seed=%d sol=%d", theButton, gPadCol, gPadRow, (int)aBoard->mCursorObject->mCursorType, gPadSeed, aBoard->mSunMoney);
+		Plant* aPlant = nullptr;
+		while (aBoard->IteratePlants(aPlant))
+			SDL_Log("MY_CODE_PAD:   planta tipo %d en %d,%d", (int)aPlant->mSeedType, aPlant->mPlantCol, aPlant->mRow);
+	}
+
+	switch (theButton)
+	{
+	case SDL_CONTROLLER_BUTTON_A:
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: // R1 = poner plantas, igual que A (en modo Cursor es clic izquierdo)
+	{
+		if (gPadInBank)
+		{
+			gPadInBank = false;
+			if (GamepadPacketOk(aBoard, gPadSeed))
+			{
+				aBoard->RefreshSeedPacketFromCursor();
+				aBoard->mSeedBank->mSeedPackets[gPadSeed].MouseDown(0, 0, 1);
+			}
+			GamepadSyncMouse(aBoard);
+			return;
+		}
+		// Primero: sol/moneda que toque la casilla
+		Coin* aCoin = nullptr;
+		while (aBoard->IterateCoins(aCoin))
+		{
+			if (aCoin->mDead || aCoin->mIsBeingCollected) continue;
+			Rect aCoinRect((int)aCoin->mPosX, (int)aCoin->mPosY, aCoin->mWidth, aCoin->mHeight);
+			if (aCoinRect.Intersects(aCell))
+			{
+				aCoin->MouseDown(0, 0, 1);
+				return;
+			}
+		}
+		GamepadClickAt(cx, cy);
+		GamepadSyncMouse(aBoard);
+		break;
+	}
+	case SDL_CONTROLLER_BUTTON_X:
+		if (aBoard->mCursorObject->mCursorType == CursorType::CURSOR_TYPE_SHOVEL)
+			aBoard->RefreshSeedPacketFromCursor();
+		else if (aBoard->mShowShovel || (aBoard->mCutScene && aBoard->mCutScene->IsInShovelTutorial()))
+		{
+			aBoard->RefreshSeedPacketFromCursor();
+			aBoard->PickUpTool(GameObjectType::OBJECT_TYPE_SHOVEL);
+		}
+		GamepadSyncMouse(aBoard);
+		break;
+	default:
+		break;
+	}
+}
+
+// Recuadro cortado: cada lado son dos trazos con un solo hueco en el medio (las esquinas quedan marcadas)
+static void GamepadDashLine(Graphics* g, int theX, int theY, int theLen, int theThick, bool theHoriz)
+{
+	int aGap = theLen / 3;
+	int aSeg = (theLen - aGap) / 2;
+	int aSeg2 = theLen - aGap - aSeg;
+	if (theHoriz)
+	{
+		g->FillRect(theX, theY, aSeg, theThick);
+		g->FillRect(theX + theLen - aSeg2, theY, aSeg2, theThick);
+	}
+	else
+	{
+		g->FillRect(theX, theY, theThick, aSeg);
+		g->FillRect(theX, theY + theLen - aSeg2, theThick, aSeg2);
+	}
+}
+
+static void GamepadFrame(Graphics* g, const Rect& theRect, int theThick)
+{
+	theThick += 2; // un poco mas gordo (pedido del usuario)
+	GamepadDashLine(g, theRect.mX, theRect.mY, theRect.mWidth, theThick, true);
+	GamepadDashLine(g, theRect.mX, theRect.mY + theRect.mHeight - theThick, theRect.mWidth, theThick, true);
+	GamepadDashLine(g, theRect.mX, theRect.mY, theRect.mHeight, theThick, false);
+	GamepadDashLine(g, theRect.mX + theRect.mWidth - theThick, theRect.mY, theRect.mHeight, theThick, false);
+}
+
+// Cursor libre (R2 en modo Pad): con una semilla o la pala en la mano, recuadro amarillo en la casilla que esta debajo del cursor
+static void CursorPlantCellDraw(Board* theBoard, Graphics* g)
+{
+	if (theBoard != gLawnApp->mBoard || !GamepadSceneOk() || theBoard->mPaused || !theBoard->mCursorObject)
+		return;
+	CursorType aType = theBoard->mCursorObject->mCursorType;
+	bool aPlanting = aType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK || aType == CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN ||
+		aType == CursorType::CURSOR_TYPE_PLANT_FROM_GLOVE || aType == CursorType::CURSOR_TYPE_PLANT_FROM_DUPLICATOR ||
+		aType == CursorType::CURSOR_TYPE_PLANT_FROM_WHEEL_BARROW || aType == CursorType::CURSOR_TYPE_SHOVEL;
+	if (!aPlanting)
+		return;
+	int x = gLawnApp->mWidgetManager->mLastMouseX - theBoard->mX;
+	int y = gLawnApp->mWidgetManager->mLastMouseY - theBoard->mY;
+	int aCol = theBoard->PixelToGridX(x, y);
+	int aRow = theBoard->PixelToGridY(x, y);
+	if (aCol < 0 || aRow < 0 || aCol >= MAX_GRID_SIZE_X || aRow >= GamepadRows(theBoard))
+		return;
+	g->SetColor(Color(255, 220, 0, 200));
+	GamepadFrame(g, GamepadCellRect(theBoard, aCol, aRow), 3);
+}
+
+void GamepadBoard_Draw(Board* theBoard, Graphics* g)
+{
+	if (!Sexy::GetGamepadMode())
+		return; // modo Cursor: sin cuadro amarillo (pedido del usuario)
+	if (gPadBoardFree)
+	{
+		CursorPlantCellDraw(theBoard, g);
+		return;
+	}
+	if (theBoard != gLawnApp->mBoard || !GamepadSceneOk() || theBoard->mPaused)
+		return;
+	g->SetColor(Color(255, 220, 0, 230));
+	if (gPadInBank && GamepadPacketOk(theBoard, gPadSeed))
+	{
+		Rect r = GamepadPacketRect(theBoard, gPadSeed);
+		GamepadFrame(g, Rect(r.mX - 3, r.mY - 3, r.mWidth + 6, r.mHeight + 6), 4);
+		return;
+	}
+	GamepadFrame(g, GamepadCellRect(theBoard, std::min(gPadCol, MAX_GRID_SIZE_X - 1), std::min(gPadRow, GamepadRows(theBoard) - 1)), 4);
+	static const bool aTestGrid = getenv("PVZ_TEST_PADGRID") != nullptr; // prueba: dibujar todas las celdas
+	if (aTestGrid)
+		for (int aRow = 0; aRow < GamepadRows(theBoard); aRow++)
+			for (int aCol = 0; aCol < MAX_GRID_SIZE_X; aCol++)
+				GamepadFrame(g, GamepadCellRect(theBoard, aCol, aRow), 1);
+
+	SeedBank* aBank = theBoard->mSeedBank;
+	if (aBank && gPadSeed >= 0 && gPadSeed < aBank->mNumPackets && aBank->mSeedPackets[gPadSeed].mPacketType != SeedType::SEED_NONE)
+	{
+		SeedPacket& aPacket = aBank->mSeedPackets[gPadSeed];
+		Rect aRect(aBank->mX + aPacket.mX + aPacket.mOffsetX - 2, aBank->mY + aPacket.mY - 2, aPacket.mWidth + 4, aPacket.mHeight + 4);
+		GamepadFrame(g, aRect, 3);
+	}
+}

@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <ctime>
 #include "LawnApp.h"
 #include "Resources.h"
 #include "Sexy.TodLib/TodStringFile.h"
@@ -23,14 +25,26 @@ int main(int argc, char** argv)
 	osSetSpeedupEnable(true);
 #endif
 
+#ifndef _WIN32
+	// R36S: sin TZ, glibc hace stat("/etc/localtime") y relee la zona horaria en cada localtime().
+	// El jardin zen llama localtime() por planta en cada cuadro (44 macetas = ~90 stat por cuadro).
+	// Con TZ fijo se lee una sola vez.
+	if (getenv("TZ") == nullptr)
+		setenv("TZ", ":/etc/localtime", 1);
+	tzset();
+#endif
+
 	TodStringListSetColors(gLawnStringFormats, gLawnStringFormatCount);
 	gGetCurrentLevelName = LawnGetCurrentLevelName;
 	gAppCloseRequest = LawnGetCloseRequest;
 	gAppHasUsedCheatKeys = LawnHasUsedCheatKeys;
 	gExtractResourcesByName = Sexy::ExtractResourcesByName;
 	gLawnApp = new LawnApp();
+	SDL_Log("MY_CODE_MAIN: About to call Init");
 	gLawnApp->Init();
+	SDL_Log("MY_CODE_MAIN: About to call Start");
 	gLawnApp->Start();
+	SDL_Log("MY_CODE_MAIN: Start returned, about to call Shutdown");
 	gLawnApp->Shutdown();
 	if (gLawnApp)
 		delete gLawnApp;

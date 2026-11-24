@@ -5,6 +5,7 @@
 #include "WidgetManager.h"
 #include "ButtonListener.h"
 #include "../../Resources.h" // bad
+#include <SDL.h>
 
 using namespace Sexy;
 
@@ -257,6 +258,42 @@ void ButtonWidget::MouseUp(int theX, int theY, int theBtnNum, int theClickCount)
 		mButtonListener->ButtonDepress(mId);
 	
 	MarkDirty();
+}
+
+void ButtonWidget::KeyDown(KeyCode theKey)
+{
+	if (theKey == KEYCODE_RETURN || theKey == KEYCODE_SPACE)
+	{
+		SDL_Log("MY_CODE_BUTTON: KeyDown key=%d, mDisabled=%d, mHasFocus=%d, mIsOver=%d", theKey, mDisabled, mHasFocus, mIsOver);
+		if (!mDisabled && mButtonListener)
+		{
+			SDL_Log("MY_CODE_BUTTON: Calling ButtonPress(%d)", mId);
+			mIsDown = true;
+			mButtonListener->ButtonPress(mId);
+			MarkDirty();
+		}
+	}
+}
+
+void ButtonWidget::KeyUp(KeyCode theKey)
+{
+	if (theKey == KEYCODE_RETURN || theKey == KEYCODE_SPACE)
+	{
+		SDL_Log("MY_CODE_BUTTON: KeyUp key=%d, mDisabled=%d, mHasFocus=%d, mIsOver=%d", theKey, mDisabled, mHasFocus, mIsOver);
+		if (!mDisabled && mButtonListener)
+		{
+			if (mIsDown)
+			{
+				mIsDown = false;
+				if (mIsOver || mHasFocus)
+				{
+					SDL_Log("MY_CODE_BUTTON: Calling ButtonDepress(%d)", mId);
+					mButtonListener->ButtonDepress(mId);
+				}
+				MarkDirty();
+			}
+		}
+	}
 }
 
 void ButtonWidget::Update()

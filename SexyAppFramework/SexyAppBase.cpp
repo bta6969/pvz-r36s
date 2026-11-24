@@ -192,8 +192,8 @@ SexyAppBase::SexyAppBase()
 	mWidth = 640;
 	mHeight = 480;
 	mFullscreenBits = 16;
-	mIsWindowed = true;
-	mIsPhysWindowed = true;
+	mIsWindowed = false;
+	mIsPhysWindowed = false;
 	mFullScreenWindow = false;
 	mPreferredX = -1;
 	mPreferredY = -1;
@@ -2688,11 +2688,12 @@ bool SexyAppBase::DrawDirtyStuff()
 	SEXY_AUTO_PERF("SexyAppBase::DrawDirtyStuff");
 	MTAutoDisallowRand aDisallowRand;
 
+
 	if (gIsFailing) // just try to reinit
 	{
 		Redraw(NULL);
 		mHasPendingDraw = false;
-		mLastDrawWasEmpty = true;		
+		mLastDrawWasEmpty = true;
 		return false;
 	}	
 
@@ -3839,25 +3840,30 @@ void SexyAppBase::LoadingThreadCompleted()
 void* SexyAppBase::LoadingThreadProcStub(void *theArg)
 {
 	SexyAppBase* aSexyApp = (SexyAppBase*) theArg;
-	
-	aSexyApp->LoadingThreadProc();		
 
+	SDL_Log("MY_CODE_LOADTHREAD: LoadingThreadProcStub started");
+	aSexyApp->LoadingThreadProc();
+
+	SDL_Log("MY_CODE_LOADTHREAD: LoadingThreadProc returned, setting mLoadingThreadCompleted=true");
 	printf("Resource Loading Time: %d\r\n", (SDL_GetTicks() - aSexyApp->mTimeLoaded));
 
 	aSexyApp->mLoadingThreadCompleted = true;
+	SDL_Log("MY_CODE_LOADTHREAD: mLoadingThreadCompleted set to true");
 	return 0;
 }
 
 void SexyAppBase::StartLoadingThread()
-{	
+{
 	if (!mLoadingThreadStarted)
 	{
-		mYieldMainThread = true; 
-		//::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);		
+		mYieldMainThread = true;
+		//::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 		mLoadingThreadStarted = true;
 		//_beginthread(LoadingThreadProcStub, 0, this);
 		pthread_t id;
-		pthread_create(&id, NULL, LoadingThreadProcStub, this);
+		SDL_Log("MY_CODE_LOADTHREAD: StartLoadingThread called, creating thread");
+		int result = pthread_create(&id, NULL, LoadingThreadProcStub, this);
+		SDL_Log("MY_CODE_LOADTHREAD: pthread_create returned %d", result);
 		pthread_detach(id);
 	}
 }
@@ -4457,12 +4463,19 @@ bool SexyAppBase::Process(bool allowSleep)
 
 void SexyAppBase::DoMainLoop()
 {
+	SDL_Log("MY_CODE_MAINLOOP: DoMainLoop started");
 	while (!mShutdown)
 	{
 		if (mExitToTop)
 			mExitToTop = false;
+		static int loopCount = 0;
+		if (loopCount < 5 || loopCount % 1000 == 0) {
+			SDL_Log("MY_CODE_MAINLOOP: Loop iteration %d, mLoaded=%d, mShutdown=%d", loopCount, mLoaded, mShutdown);
+		}
+		loopCount++;
 		UpdateApp();
 	}
+	SDL_Log("MY_CODE_MAINLOOP: DoMainLoop exited, mShutdown=%d", mShutdown);
 }
 
 bool SexyAppBase::UpdateAppStep(bool* updated)
@@ -4574,8 +4587,16 @@ void SexyAppBase::Start()
 
 	StartCursorThread();
 
+	SDL_Log("MY_CODE_START: mAutoStartLoadingThread=%d, mLoadingThreadStarted=%d", mAutoStartLoadingThread, mLoadingThreadStarted);
 	if (mAutoStartLoadingThread)
+	{
+		SDL_Log("MY_CODE_START: Calling StartLoadingThread");
 		StartLoadingThread();
+	}
+	else
+	{
+		SDL_Log("MY_CODE_START: NOT calling StartLoadingThread (mAutoStartLoadingThread=%d)", mAutoStartLoadingThread);
+	}
 
 	//::ShowWindow(mHWnd, SW_SHOW);
 	//::SetFocus(mHWnd);
@@ -4974,6 +4995,7 @@ void SexyAppBase::HandleCmdLineParam(const std::string& theParamName, const std:
 
 void SexyAppBase::PreDisplayHook()
 {
+	SDL_Log("MY_CODE_PREDISPLAY_BASE: SexyAppBase::PreDisplayHook called");
 }
 
 void SexyAppBase::PreGLInterfaceInitHook()
@@ -5008,24 +5030,25 @@ void SexyAppBase::InitHook()
 
 void SexyAppBase::Init()
 {
-	mPrimaryThreadId = (void*)pthread_self();	
-	
+	SDL_Log("MY_CODE_INIT_BASE: SexyAppBase::Init START");
+	mPrimaryThreadId = (void*)pthread_self();
+
 	if (mShutdown)
 		return;
 
 	/*
 	if (gDDrawDLL==NULL || gDSoundDLL==NULL)
 	{
-		MessageBox(NULL, 
+		MessageBox(NULL,
 						GetString("APP_REQUIRES_DIRECTX", __S("This application requires DirectX to run.  You can get DirectX at http://www.microsoft.com/directx")).c_str(),
-						GetString("YOU_NEED_DIRECTX", __S("You need DirectX")).c_str(), 
+						GetString("YOU_NEED_DIRECTX", __S("You need DirectX")).c_str(),
 						MB_OK | MB_ICONERROR);
 		DoExit(0);
 	}
 	*/
 
 	InitPropertiesHook();
-	ReadFromRegistry();	
+	ReadFromRegistry();
 
 	/*
 	if (CheckForVista())
@@ -5055,12 +5078,12 @@ void SexyAppBase::Init()
 		}
 	}
 	*/
-	
+
 	if (!mCmdLineParsed)
 		mCmdLineParsed = true;
 
-	if (IsScreenSaver())	
-		mOnlyAllowOneCopyToRun = false;	
+	if (IsScreenSaver())
+		mOnlyAllowOneCopyToRun = false;
 
 
 	//if(gHInstance==NULL)
@@ -5074,7 +5097,6 @@ void SexyAppBase::Init()
 	getcwd(aPath, 512);
 	strcat(aPath, "/savedata/");
 	SetAppDataFolder(aPath);
-
 	gPakInterface->AddPakFile("main.pak");
 
 	// Create a message we can use to talk to ourselves inter-process
@@ -5160,7 +5182,9 @@ void SexyAppBase::Init()
 	// NOTE: Moved call to PreDisplayHook above mIsWindowed and GetSystemsMetrics
 	// checks because the checks below use values that could change in PreDisplayHook.
 	// PreDisplayHook must call mWidgetManager->Resize if it changes mWidth or mHeight.
+	SDL_Log("MY_CODE_INIT: About to call PreDisplayHook, mIsWindowed=%d", mIsWindowed);
 	PreDisplayHook();
+	SDL_Log("MY_CODE_INIT: After PreDisplayHook, mIsWindowed=%d", mIsWindowed);
 
 	mWidgetManager->Resize(Rect(0, 0, mWidth, mHeight), Rect(0, 0, mWidth, mHeight));
 
@@ -5240,6 +5264,7 @@ void SexyAppBase::Init()
 	InitInput();
 
 	mInitialized = true;
+	SDL_Log("MY_CODE_INIT_BASE: SexyAppBase::Init END");
 }
 
 void SexyAppBase::HandleGameAlreadyRunning()

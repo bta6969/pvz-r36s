@@ -1,5 +1,9 @@
 // @Patoke: implement file
 #include "AchievementsScreen.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <SDL.h>
 #include "../Board.h"
 #include "GameButton.h"
 #include "GameSelector.h"
@@ -17,6 +21,8 @@
 #include "../../Sexy.TodLib/TodParticle.h"
 #include "widget/Dialog.h"
 #include "widget/WidgetManager.h"
+
+namespace Sexy { extern float gPadScrollY; } // R36S: stick derecho (-1 arriba .. 1 abajo), definido en platform/pc/Input.cpp
 
 Rect aBackButtonRect = { 120, 35, 130, 80 };
 
@@ -63,6 +69,31 @@ AchievementsWidget::~AchievementsWidget() {
 
 // GOTY @Patoke: 0x401A10
 void AchievementsWidget::Update() {
+	// R36S: scroll continuo con el stick derecho, o dejando el cursor contra el borde de arriba/abajo
+	if (mWidgetManager && mWidgetManager->mFocusWidget == this && mApp->mGameSelector && mApp->mGameSelector->mSlideCounter == 0)
+	{
+		// px logicos por update (100 updates/s); respuesta cuadratica para poder leer con el stick apenas inclinado
+		float aSpeed = gPadScrollY * fabsf(gPadScrollY) * 9.0f;
+		const int aEdge = 25;
+		if (mWidgetManager->mLastMouseY >= mApp->mHeight - aEdge)
+			aSpeed = std::max(aSpeed, 7.0f);
+		else if (mWidgetManager->mLastMouseY <= aEdge)
+			aSpeed = std::min(aSpeed, -7.0f);
+
+		static const bool aProfile = getenv("PVZ_PROFILE") != NULL;
+		static int aLogTick = 0;
+		if (aProfile && aSpeed != 0.0f && (aLogTick++ % 25) == 0)
+			SDL_Log("MY_CODE_ACH: mY=%d pad=%.2f mouseY=%d", mY, gPadScrollY, mWidgetManager->mLastMouseY);
+		if (aSpeed != 0.0f)
+		{
+			int aMaxScroll = 2 * mApp->mHeight + 50 - mHeight;
+			mY = std::max(aMaxScroll, std::min(-1, mY - (int)aSpeed));
+			mScrollValue = 0;
+			MarkDirty();
+			return;
+		}
+	}
+
 	if (mScrollValue <= 0)
 		return;
 
@@ -93,20 +124,26 @@ void AchievementsWidget::Update() {
 
 // GOTY @Patoke: 0x401160
 void AchievementsWidget::Draw(Graphics* g) {
-	g->DrawImage(IMAGE_SELECTORSCREEN_ACHIEVEMENTS_BG, 0, 0);
+	// R36S: solo se dibuja lo que esta en pantalla (antes se dibujaban ~16000 px de alto por cuadro -> ~9 fps)
+	const int aViewTop = -mY - 10;
+	const int aViewBottom = -mY + mApp->mHeight + 10;
+	auto IsVisible = [&](int theY, int theH) { return theY + theH >= aViewTop && theY <= aViewBottom; };
+	auto DrawIfVisible = [&](Image* theImage, int theY) { if (IsVisible(theY, theImage->mHeight)) g->DrawImage(theImage, 0, theY); };
+
+	DrawIfVisible(IMAGE_SELECTORSCREEN_ACHIEVEMENTS_BG, 0);
 
 	int aHeight = IMAGE_SELECTORSCREEN_ACHIEVEMENTS_BG->mHeight;
 	for (int i = 1; i <= 70; i++)
-		g->DrawImage(IMAGE_ACHEESEMENTS_HOLE_TILE, 0, aHeight * i);
+		DrawIfVisible(IMAGE_ACHEESEMENTS_HOLE_TILE, aHeight * i);
 
-	g->DrawImage(IMAGE_ACHEESEMENTS_BOOKWORM, 0, 1125);
-	g->DrawImage(IMAGE_ACHEESEMENTS_BEJEWELED, 0, 2250);
-	g->DrawImage(IMAGE_ACHEESEMENTS_CHUZZLE, 0, 4500);
-	g->DrawImage(IMAGE_ACHEESEMENTS_PEGGLE, 0, 6750);
-	g->DrawImage(IMAGE_ACHEESEMENTS_PIPE, 0, 9000);
-	g->DrawImage(IMAGE_ACHEESEMENTS_ZUMA, 0, 11250);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_BOOKWORM, 1125);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_BEJEWELED, 2250);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_CHUZZLE, 4500);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_PEGGLE, 6750);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_PIPE, 9000);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_ZUMA, 11250);
 
-	g->DrawImage(IMAGE_ACHEESEMENTS_CHINA, 0, mHeight - IMAGE_ACHEESEMENTS_CHINA->mHeight - /*50*/ 650);
+	DrawIfVisible(IMAGE_ACHEESEMENTS_CHINA, mHeight - IMAGE_ACHEESEMENTS_CHINA->mHeight - /*50*/ 650);
 	
 	if (aBackButtonRect.Contains(mWidgetManager->mLastMouseX - mX, mWidgetManager->mLastMouseY - mY))
 		g->DrawImage(IMAGE_ACHEESEMENTS_BACK_HIGHLIGHT, 128, 55);
@@ -121,6 +158,8 @@ void AchievementsWidget::Draw(Graphics* g) {
 		int aImageYPos = 178 + aCurrAchievementOff;
 		int aTextXPos = aImageXPos + 70;
 		int aTextYPos = aImageYPos + 16;
+		if (!IsVisible(aImageYPos, 80))
+			continue;
 
 		// Achievement images
 		Rect aSrcRect(70 * (i % 7), 70 * (i / 7), 70, 70);

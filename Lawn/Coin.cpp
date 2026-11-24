@@ -736,6 +736,14 @@ void Coin::Update()
         return;
     }
 
+    // R36S: Cheat Codes "Auto Collect" (sol y monedas, apenas aparecen)
+    if (gCheatAutoCollect && mBoard && !mBoard->mPaused && mApp->mGameScene == GameScenes::SCENE_PLAYING &&
+        mFadeCount == 0 && !mIsBeingCollected && !mDead && (IsSun() || IsMoney()) && mCoinAge > 20)
+    {
+        PlayCollectSound();
+        Collect();
+    }
+
     if (mFadeCount != 0)
     {
         UpdateFade();

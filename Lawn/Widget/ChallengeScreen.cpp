@@ -12,6 +12,8 @@
 #include "../../Sexy.TodLib/TodStringFile.h"
 #include "widget/WidgetManager.h"
 
+bool gCheatHiddenGames = false; // R36S: Cheat Codes "Unlock Hidden Mini-Games"
+
 ChallengeDefinition gChallengeDefs[NUM_CHALLENGE_MODES] = {
 	{ GameMode::GAMEMODE_SURVIVAL_NORMAL_STAGE_1,              0,   ChallengePage::CHALLENGE_PAGE_SURVIVAL,    0,  0,  __S("[SURVIVAL_DAY_NORMAL]") },
 	{ GameMode::GAMEMODE_SURVIVAL_NORMAL_STAGE_2,              1,   ChallengePage::CHALLENGE_PAGE_SURVIVAL,    0,  1,  __S("[SURVIVAL_NIGHT_NORMAL]") },
@@ -342,14 +344,16 @@ int ChallengeScreen::MoreTrophiesNeeded(int theChallengeIndex)
 //0x42E6E0
 bool ChallengeScreen::ShowPageButtons()
 {
-	return mApp->mTodCheatKeys && mPageIndex != CHALLENGE_PAGE_SURVIVAL && mPageIndex != CHALLENGE_PAGE_PUZZLE;
+	// R36S: la pagina Limbo (minijuegos ocultos) se habilita al terminar Aventura o con el truco
+	return (mApp->mTodCheatKeys || gCheatHiddenGames || mApp->HasFinishedAdventure()) && mPageIndex != CHALLENGE_PAGE_SURVIVAL && mPageIndex != CHALLENGE_PAGE_PUZZLE;
 }
 
 //0x42E710
 void ChallengeScreen::UpdateButtons()
 {
 	for (int aChallengeMode = 0; aChallengeMode < NUM_CHALLENGE_MODES; aChallengeMode++)
-		mChallengeButtons[aChallengeMode]->mVisible = GetChallengeDefinition(aChallengeMode).mPage == mPageIndex;
+		mChallengeButtons[aChallengeMode]->mVisible = GetChallengeDefinition(aChallengeMode).mPage == mPageIndex &&
+			(mApp->mTodCheatKeys || (aChallengeMode + 1 != GAMEMODE_UPSELL && aChallengeMode + 1 != GAMEMODE_INTRO)); // R36S: no son minijuegos
 	for (int aPage = 0; aPage < MAX_CHALLANGE_PAGES; aPage++)
 	{
 		ButtonWidget* aPageButton = mPageButton[aPage];

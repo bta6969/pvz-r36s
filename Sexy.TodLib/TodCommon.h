@@ -72,6 +72,7 @@ public:
 };
 
 /*inline*/ bool			TodLoadResources(const std::string& theGroup);
+void					TodReleaseResources(const std::string& theGroup); // R36S: libera solo si nadie mas lo usa
 /*inline*/ bool			TodLoadNextResource();
 void					TodAddImageToMap(SharedImageRef* theImage, const std::string& thePath);
 bool					TodFindImagePath(Image* theImage, std::string* thePath);

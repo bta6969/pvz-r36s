@@ -147,6 +147,8 @@ void SeedPacket::Update()
 		FlashIfReady();
 	}
 
+	if (!mActive && mRefreshing && gCheatInstantRecharge)
+		mRefreshCounter = mRefreshTime; // R36S: Instant Recharge
 	if (!mActive && mRefreshing)
 	{
 		mRefreshCounter++;

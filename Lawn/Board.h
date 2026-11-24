@@ -100,6 +100,10 @@ struct BungeeDropGrid
 	int								mGridArrayCount;
 };
 
+extern bool gCheatUnlimitedSun, gCheatInstantRecharge, gCheatInvinciblePlants; // R36S: Cheat Codes (Board.cpp)
+extern bool gCheatOneHitKills, gCheatAutoCollect, gCheatFreeShop;
+extern int gGameSpeed; // R36S: velocidad en medios (2 = x1, 3 = x1.5, 4 = x2, 6 = x3), Board.cpp
+
 class Board : public Widget, public ButtonListener
 {
 public:
@@ -115,7 +119,8 @@ public:
 	MessageWidget*					mAdvice;												//+0x140
 	SeedBank*						mSeedBank;												//+0x144
 	GameButton*						mMenuButton;											//+0x148
-	GameButton*						mStoreButton;											//+0x14C
+	GameButton*						mStoreButton;
+	GameButton*						mSpeedButton;											// R36S: velocidad x1/x2/x3 (al lado de Menu, como PvZ2)											//+0x14C
 	bool							mIgnoreMouseUp;											//+0x150
 	ToolTipWidget*					mToolTip;												//+0x154
 	//_Font*							mDebugFont;											//+0x158
@@ -267,6 +272,8 @@ public:
 	void							DrawBackdrop(Graphics* g);
 	virtual void					ButtonPress  	(int){}
 	virtual void					ButtonDepress	(int){}
+	bool							SpeedButtonVisible();
+	bool							PlantsInvincible();
 	virtual void					ButtonDownTick	(int){}
 	virtual void					ButtonMouseEnter(int){}
 	virtual void					ButtonMouseLeave(int){}

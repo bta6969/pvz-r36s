@@ -33,7 +33,8 @@ public:
 	LawnApp*							mApp;					//+0x90
 	int									mFadeInCounter;			//+0x94
 	AwardType							mAwardType;				//+0x98 GOTY @Patoke: 0xB8
-	GameButton*							mContinueButton;		//+GOTY @Patoke: 0xA8
+	GameButton*							mContinueButton;
+	GameButton*							mCheatsButton;			// R36S: "Cheat Codes" en Help (debajo de "Codes")		//+GOTY @Patoke: 0xA8
 	bool								mShowStartButtonAfterAchievements;	//+GOTY @Patoke: 0xAC
 	bool								mShowMenuButtonAfterAchievements;	//+GOTY @Patoke: 0xAD
 	int									mAchievementAnimTime;	//+GOTY @Patoke: 0xBC

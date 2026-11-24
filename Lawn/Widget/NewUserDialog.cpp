@@ -2,6 +2,8 @@
 #include "../../LawnApp.h"
 #include "../../Resources.h"
 #include "widget/WidgetManager.h"
+#include "../System/PlayerInfo.h"
+#include "../System/ProfileMgr.h"
 
 //0x45D610
 // GOTY @Patoke: 0x460F20
@@ -20,6 +22,19 @@ NewUserDialog::NewUserDialog(LawnApp* theApp, bool isRename) : LawnDialog(
 	mNameEditWidget = CreateEditWidget(0, this, this);
 	mNameEditWidget->mMaxChars = 12;
 	mNameEditWidget->AddWidthCheckFont(FONT_BRIANNETOD16, 220);
+	// R36S: solo hay control (sin teclado). Nombre por defecto para poder aceptar con OK.
+	// Si "Player" ya existe, usa Player1, Player2... (primer nombre libre).
+	if (!isRename)
+	{
+		SexyString aName = __S("Player");
+		if (theApp->mProfileMgr != nullptr)
+		{
+			ProfileMap& aMap = theApp->mProfileMgr->GetProfileMap();
+			for (int i = 1; aMap.find(aName) != aMap.end() && i < 1000; i++)
+				aName = StrFormat(__S("Player%d"), i);
+		}
+		mNameEditWidget->SetText(aName);
+	}
 	CalcSize(110, 40);
 }
 

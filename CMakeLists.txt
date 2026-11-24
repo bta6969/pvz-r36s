@@ -59,12 +59,18 @@ else()
 	set(VORBIS_LIBS vorbisfile vorbis)
 	list(APPEND SOURCES
 		${CMAKE_CURRENT_SOURCE_DIR}/SexyAppFramework/platform/pc/graphics/Window.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/SexyAppFramework/platform/pc/graphics/GLInterface.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/SexyAppFramework/platform/pc/graphics/GLInterfaceModern.cpp
 		${CMAKE_CURRENT_SOURCE_DIR}/SexyAppFramework/platform/pc/Input.cpp
 	)
 	list(APPEND PLAT_INCLUDES
 		${CMAKE_CURRENT_SOURCE_DIR}/SexyAppFramework/platform/pc
 	)
+endif()
+
+# R36S/ArkOS (aarch64 Linux): cargar animaciones bajo demanda como en 3DS. Sin esto el hilo
+# principal precarga todas las definiciones reanim (~50 s de pantalla negra al arrancar).
+if (UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+	set(LOW_MEMORY ON)
 endif()
 
 option(CONSOLE "Show console on Windows" ON)
@@ -73,7 +79,7 @@ find_package(ZLIB REQUIRED)
 find_package(JPEG REQUIRED)
 find_package(PNG REQUIRED)
 find_package(SDL2 REQUIRED)
-if (NOT NO_GLEW)
+if (NOT NO_GLEW AND (WIN32 OR APPLE))
 	find_package(GLEW REQUIRED)
 endif()
 
@@ -101,7 +107,12 @@ if (LOW_MEMORY)
 endif()
 target_compile_definitions(re-plants-vs-zombies PRIVATE IMG_DOWNSCALE=${DOWNSCALE_COUNT})
 
-target_link_libraries(re-plants-vs-zombies jpeg png z SDL2_mixer_ext_Static openmpt mpg123 ${VORBIS_LIBS} ogg ${SDL2_LIBRARIES} ${GLEW_LIBRARIES})
+target_link_libraries(re-plants-vs-zombies jpeg png z SDL2_mixer_ext_Static openmpt mpg123 ${VORBIS_LIBS} ogg ${SDL2_LIBRARIES} ${GLEW_LIBRARIES} pthread)
+
+# Add GLM for modern OpenGL
+find_package(glm REQUIRED)
+target_include_directories(re-plants-vs-zombies PRIVATE ${GLM_INCLUDE_DIRS})
+target_link_libraries(re-plants-vs-zombies ${GLM_LIBRARIES})
 
 if (WIN32)
 	target_link_options(re-plants-vs-zombies PRIVATE -static -static-libgcc -static-libstdc++)
@@ -139,5 +150,7 @@ elseif (NINTENDO_3DS)
 		SMDH re-plants-vs-zombies.smdh
 	)
 else()
-	target_link_libraries(re-plants-vs-zombies GL)
+	# R36S/ArkOS: GLES2 nativo (Mali). NO enlazar libGL (Mesa de escritorio): intercepta los
+	# simbolos gl* y todas las llamadas quedan como no-ops -> pantalla negra.
+	target_link_libraries(re-plants-vs-zombies GLESv2 EGL)
 endif()

@@ -10,6 +10,8 @@
 
 //#define SEXY_PERF_ENABLED
 #include "PerfTimer.h"
+#include <SDL.h>
+#include <cstdlib>
 
 using namespace Sexy;
 
@@ -710,6 +712,8 @@ bool ResourceManager::DoLoadImage(ImageRes *theRes)
 	//bool lookForAlpha = theRes->mAlphaImage.empty() && theRes->mAlphaGridImage.empty() && theRes->mAutoFindAlpha; // unused
 	
 	SEXY_PERF_BEGIN("ResourceManager:GetImage");
+	static const bool aProfile = getenv("PVZ_PROFILE") != NULL;
+	Uint32 aProfStart = aProfile ? SDL_GetTicks() : 0;
 
 	//ImageLib::Image *anImage = ImageLib::GetImage(theRes->mPath, lookForAlpha);
 	//SEXY_PERF_END("ResourceManager:GetImage");
@@ -789,6 +793,8 @@ bool ResourceManager::DoLoadImage(ImageRes *theRes)
 		aGLImage->PurgeBits();
 
 	ResourceLoadedHook(theRes);
+	if (aProfile && SDL_GetTicks() - aProfStart >= 10)
+		SDL_Log("MY_CODE_PROF: image %s %dx%d %u ms", theRes->mPath.c_str(), aGLImage->mWidth, aGLImage->mHeight, SDL_GetTicks() - aProfStart);
 	return true;
 }
 

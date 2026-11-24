@@ -9,7 +9,17 @@
 #include "misc/Ratio.h"
 #include "misc/SexyMatrix.h"
 
-#include <GL/gl.h>
+// Use basic GL type typedefs instead of including GL/gl.h to avoid conflicts with glad/gles2.h
+// These match the glad GLES2 type definitions
+typedef unsigned int GLenum;
+typedef int GLint;
+typedef unsigned int GLuint;
+typedef int GLsizei;
+typedef unsigned char GLboolean;
+typedef unsigned int GLbitfield;
+typedef float GLfloat;
+typedef double GLdouble;
+typedef void GLvoid;
 
 namespace Sexy
 {

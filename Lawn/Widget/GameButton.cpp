@@ -47,6 +47,9 @@ void DrawStoneButton(Graphics* g, int x, int y, int theWidth, int theHeight, boo
 	g->DrawString(theLabel, aFontX, aFontY);
 }
 
+void GamepadNav_RegisterButton(GameButton* theButton);
+void GamepadNav_UnregisterButton(GameButton* theButton);
+
 //0x447C60
 GameButton::GameButton(int theId)
 {
@@ -65,11 +68,13 @@ GameButton::GameButton(int theId)
 	mDrawStoneButton = false;
 	mTextOffsetX = mTextOffsetY = mButtonOffsetX = mButtonOffsetY = 0;
 	for (int i = 0; i < 6; i++) mColors[i] = gGameButtonColors[i];
+	GamepadNav_RegisterButton(this); // R36S: navegacion con el D-pad (Lawn/System/GamepadNav.cpp)
 }
 
 //0x447DE0
 GameButton::~GameButton()
 {
+	GamepadNav_UnregisterButton(this);
 	if (mFont)
 		delete mFont;
 }

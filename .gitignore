@@ -415,3 +415,30 @@ tools/read-compiled/target
 *.sublime-workspace
 
 build-*/
+
+# --- R36S port: no subir ---
+# datos del juego (PopCap/EA): cada uno los saca de su copia de PvZ GOTY
+/images/
+/sounds/
+/reanim/
+/particles/
+/properties/
+/data/
+*.pak
+# contraseña/llaves de la consola
+r36s_dev/ssh/
+# pruebas y analisis
+r36s_dev/frames/
+r36s_dev/logs/
+graphify-out/
+.graphifyignore
+SexyAppFramework/out_b64.txt
+SexyAppFramework/check_gl_max.c
+SexyAppFramework/extract_all_assets.py
+# partidas
+savedata/
+registry.regemu
+*.tgz
+
+# datos de conexion a la consola (IP/clave)
+r36s_dev/console.local

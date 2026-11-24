@@ -864,6 +864,7 @@ void StoreScreen::KeyChar(char theChar)
 //0x48C620
 int StoreScreen::GetItemCost(StoreItem theStoreItem)
 {
+    if (gCheatFreeShop) return 0; // R36S: Cheat Codes "Free Shop"
     if (theStoreItem == STORE_ITEM_BONUS_LAWN_MOWER)    return gLawnApp->mPlayerInfo->mPurchases[STORE_ITEM_BONUS_LAWN_MOWER] ? 500 : 200;
     switch (theStoreItem)
     {

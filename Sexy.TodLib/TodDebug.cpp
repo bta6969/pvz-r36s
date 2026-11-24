@@ -1,3 +1,5 @@
+#include <SDL.h>
+#include <cstdlib>
 #include <time.h>
 #include <inttypes.h>
 #include <stdarg.h>
@@ -80,6 +82,14 @@ void TodAssertFailed(const char* theCondition, const char* theFile, int theLine,
 		TodSnprintf(aBuffer, sizeof(aBuffer), "\n%s(%d)\nassertion failed: %s\n", theFile, theLine, aFormattedMsg);
 	}
 	TodTrace("%s", aBuffer);
+
+	// R36S: el build define _DEBUG, asi que los TOD_ASSERT estan activos. En el juego original (release)
+	// no existian: un assert de datos (p. ej. Vasebreaker 6) cerraba el juego. Ahora solo se loguea y sigue,
+	// salvo con PVZ_STRICT_ASSERT=1 (pruebas), que mantiene el cierre.
+	static const bool aStrict = getenv("PVZ_STRICT_ASSERT") != nullptr;
+	SDL_Log("MY_CODE_ASSERT: %s", aBuffer);
+	if (!aStrict)
+		return;
 
 	TodErrorMessageBox(aBuffer, "Assertion failed");
 

@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <fstream>
+#include <SDL.h>
 //#include "BetaSupport.h"
 
 using namespace Sexy;
@@ -559,12 +560,11 @@ void SexyApp::GetSEHWebParams(DefinesMap* theDefinesMap)
 
 void SexyApp::PreDisplayHook()
 {
-	//if (mBetaValidate && !mBetaSupport->Validate())
-	//{
-	//	Shutdown();
-	//	DoExit(0);
-	//	return;
-	//}
+	// Force fullscreen for R36S - override registry setting
+	SDL_Log("MY_CODE_PREDISPLAY: PreDisplayHook called, mIsWindowed=%d (before)", mIsWindowed);
+	mIsWindowed = false;
+	mForceFullscreen = true;
+	SDL_Log("MY_CODE_PREDISPLAY: PreDisplayHook done, mIsWindowed=%d (after), mForceFullscreen=%d", mIsWindowed, mForceFullscreen);
 }
 
 void SexyApp::InitPropertiesHook()
@@ -599,28 +599,28 @@ void SexyApp::InitPropertiesHook()
 void SexyApp::Init()
 {
 	/*
-	SEHCatcher::mCrashMessage = 
+	SEHCatcher::mCrashMessage =
 		L"An unexpected error has occured!  Pressing 'Send Report' "
 		"will send us helpful debugging information that may help "
 		"us resolve this issue in the future.\r\n\r\n"
 		"You can also contact us directly at feedback@popcap.com.";
 
-	SEHCatcher::mSubmitMessage = 
+	SEHCatcher::mSubmitMessage =
 		L"Please help us out by providing as much information as "
 		"you can about this crash. Is this the first time it happened? "
 		"Have you used other PopCap Deluxe games successfully before? "
 		"Have you upgraded your drivers or any software recently that "
 		"may be interfering with this program?";
 
-	SEHCatcher::mSubmitErrorMessage = 
+	SEHCatcher::mSubmitErrorMessage =
 		L"Failed to connect to PopCap servers.  Please check your Internet connection.\n"
 		"If you are on a dial-up connection, you may have to manually connect to your ISP.";
 
 	SEHCatcher::mSubmitHost = "www.popcap.com";
 
-	OutputDebugString(StrFormat("Product: %s\r\n", mProdName.c_str()).c_str());	
+	OutputDebugString(StrFormat("Product: %s\r\n", mProdName.c_str()).c_str());
 	OutputDebugString(StrFormat("BuildNum: %d\r\n", mBuildNum).c_str());
-	OutputDebugString(StrFormat("BuildDate: %s\r\n", mBuildDate.c_str()).c_str());	
+	OutputDebugString(StrFormat("BuildDate: %s\r\n", mBuildDate.c_str()).c_str());
 	*/
 
 	printf("Product: %s\n", mProdName.c_str());
@@ -629,8 +629,8 @@ void SexyApp::Init()
 
 	SexyAppBase::Init();
 
-	if (IsScreenSaver())	
-		mSkipAd = true;	
+	if (IsScreenSaver())
+		mSkipAd = true;
 
 	mTimesExecuted++;
 }

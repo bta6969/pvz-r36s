@@ -57,6 +57,8 @@ bool Music::TodLoadMusic(MusicFile theMusicFile, const std::string& theFileName)
 	p_fclose(pFile);  // 关闭文件流
 
 	aHMusic = Mix_LoadMUS_RW(SDL_RWFromMem(aData, aSize), 1);
+	if (aHMusic == 0)
+		SDL_Log("MY_CODE_MUSIC: no carga '%s': %s", theFileName.c_str(), Mix_GetError()); // R36S: p.ej. audio ocupado por otro proceso
 	delete[] (char *)aData;
 
 	if (aHMusic == 0)
@@ -234,6 +236,7 @@ Mix_Music* Music::GetMusicHandle(MusicFile theMusicFile)
 	SDLMusicInterface* anSDL = (SDLMusicInterface*)mApp->mMusicInterface;
 	auto anItr = anSDL->mMusicMap.find((int)theMusicFile);
 	TOD_ASSERT(anItr != anSDL->mMusicMap.end());
+	if (anItr == anSDL->mMusicMap.end()) return nullptr; // R36S: cancion no cargada
 	return anItr->second.mHMusic;
 }
 
@@ -242,7 +245,14 @@ void Music::PlayFromOffset(MusicFile theMusicFile, int theOffset, double theVolu
 {
 	SDLMusicInterface* anSDL = (SDLMusicInterface*)mApp->mMusicInterface;
 	auto anItr = anSDL->mMusicMap.find((int)theMusicFile);
-	TOD_ASSERT(anItr != anSDL->mMusicMap.end());
+	if (anItr == anSDL->mMusicMap.end())
+	{
+		// R36S: diagnostico (Continue de partida guardada)
+		std::string aKeys;
+		for (auto& aPair : anSDL->mMusicMap) aKeys += std::to_string(aPair.first) + " ";
+		SDL_Log("MY_CODE_MUSIC: PlayFromOffset archivo %d no cargado (tune %d, iface %p app %p, claves: %s)", (int)theMusicFile, (int)mCurMusicTune, (void*)anSDL, (void*)mApp, aKeys.c_str());
+		return;
+	}
 	SDLMusicInfo* aMusicInfo = &anItr->second;
 
 	/*
@@ -745,6 +755,7 @@ void Music::GameMusicPause(bool thePause)
 			SDLMusicInterface* anSDL = (SDLMusicInterface*)mMusicInterface;
 			auto anItr = anSDL->mMusicMap.find(mCurMusicFileMain);
 			TOD_ASSERT(anItr != anSDL->mMusicMap.end());
+			if (anItr == anSDL->mMusicMap.end()) { mPaused = true; return; } // R36S: cancion no cargada
 			SDLMusicInfo* aMusicInfo = &anItr->second;
 
 			/*

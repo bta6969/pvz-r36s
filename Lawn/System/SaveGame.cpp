@@ -491,6 +491,18 @@ void FixBoardAfterLoad(Board* theBoard)
 		theBoard->mSeedBank->mSeedPackets[i].mApp = theBoard->mApp;
 		theBoard->mSeedBank->mSeedPackets[i].mBoard = theBoard;
 	}
+	// R36S: partidas guardadas con el bug del modo Pad (paquete apagado sin recarga, quedaba en "Recharging" para siempre).
+	// En Aventura sin cinta un paquete solo esta asi mientras esta en la mano; si no, se reactiva.
+	if (theBoard->mApp->mGameMode == GameMode::GAMEMODE_ADVENTURE && !theBoard->HasConveyorBeltSeedBank())
+	{
+		for (int i = 0; i < theBoard->mSeedBank->mNumPackets; i++)
+		{
+			SeedPacket& aPacket = theBoard->mSeedBank->mSeedPackets[i];
+			bool aHeld = theBoard->mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK && theBoard->mCursorObject->mSeedBankIndex == i;
+			if (aPacket.mPacketType != SeedType::SEED_NONE && !aPacket.mActive && !aPacket.mRefreshing && !aHeld)
+				aPacket.Activate();
+		}
+	}
 	theBoard->mChallenge->mApp = theBoard->mApp;
 	theBoard->mChallenge->mBoard = theBoard;
 	theBoard->mApp->mMusic->mApp = theBoard->mApp;
@@ -516,7 +528,12 @@ bool LawnLoadGame(Board* theBoard, const std::string& theFilePath)
 		return false;
 	}
 
+	// R36S: la partida guarda la clase Music entera (mMusicDisabled incluido). Si en esta sesion la musica
+	// no cargo (mMusicDisabled = true, mapa de canciones vacio) y el archivo trae false, al tocar Continue
+	// intentaba reanudar una cancion inexistente y el juego se cerraba (Mix_HaltMusicStream con iterador end()).
+	bool aMusicDisabled = theBoard->mApp->mMusic->mMusicDisabled;
 	SyncBoard(aContext, theBoard);
+	theBoard->mApp->mMusic->mMusicDisabled = aMusicDisabled;
 	if (aContext.mFailed)
 	{
 		return false;
@@ -524,6 +541,8 @@ bool LawnLoadGame(Board* theBoard, const std::string& theFilePath)
 
 	TodTrace("Loaded save game");
 	FixBoardAfterLoad(theBoard);
+	if (aMusicDisabled)
+		theBoard->mApp->mMusic->StopAllMusic(); // sin musica: tune/archivos en NONE, como si nunca hubiera sonado
 	theBoard->mApp->mGameScene = GameScenes::SCENE_PLAYING;
 	return true;
 }

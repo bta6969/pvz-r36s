@@ -1,0 +1,27 @@
+# Plants vs. Zombies (R36S / ArkOS) - gptokeyb: control -> mouse/teclado
+# Stick izquierdo y D-pad mueven el cursor. Stick derecho = scroll (lo maneja el juego). A = clic, B = ESC (salir/menu).
+up = mouse_movement_up
+down = mouse_movement_down
+left = mouse_movement_left
+right = mouse_movement_right
+
+left_analog_up = mouse_movement_up
+left_analog_down = mouse_movement_down
+left_analog_left = mouse_movement_left
+left_analog_right = mouse_movement_right
+
+# Stick derecho: lo lee el juego directamente (scroll en la pantalla de logros)
+
+a = mouse_left
+b = esc
+# x: lo maneja el juego (pala en partida, en ambos modos)
+y = space
+r1 = mouse_left
+l1 = mouse_right
+start = esc
+back = esc
+
+mouse_scale = 4096
+mouse_delay = 16
+deadzone_x = 2000
+deadzone_y = 2000

@@ -40,74 +40,113 @@ char *strsep(char **stringp, const char *delim)
 
 
 // r must have strlen(path) + 3 bytes
+/* R36S: cache de listados de directorio. Sin esto cada fopen fallido (el juego prueba
+   .tga/.jpg/.png/.gif y variantes de alfa por cada imagen) hacia readdir() de todo el
+   directorio (reanim/ tiene ~2000 archivos): ~10 ms por imagen. */
+#include <pthread.h>
+
+typedef struct DirCacheEntry
+{
+    char *path;
+    char **names;
+    int count;
+    struct DirCacheEntry *next;
+} DirCacheEntry;
+
+static DirCacheEntry *gDirCache = NULL;
+static pthread_mutex_t gDirCacheLock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Devuelve el listado (cacheado) de un directorio, o NULL si no existe. Llamar con el lock tomado. */
+static DirCacheEntry *dircache_get(const char *path)
+{
+    DirCacheEntry *e;
+    for (e = gDirCache; e; e = e->next)
+        if (strcmp(e->path, path) == 0)
+            return e;
+
+    DIR *d = opendir(path);
+    if (!d)
+        return NULL;
+
+    e = (DirCacheEntry *)calloc(1, sizeof(DirCacheEntry));
+    e->path = strdup(path);
+    int cap = 64;
+    e->names = (char **)malloc(cap * sizeof(char *));
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL)
+    {
+        if (e->count == cap)
+        {
+            cap *= 2;
+            e->names = (char **)realloc(e->names, cap * sizeof(char *));
+        }
+        e->names[e->count++] = strdup(de->d_name);
+    }
+    closedir(d);
+    e->next = gDirCache;
+    gDirCache = e;
+    return e;
+}
+
 static int casepath(char const *path, char *r)
 {
     size_t l = strlen(path);
     char *p = alloca(l + 1);
     strcpy(p, path);
     size_t rl = 0;
-    
-    DIR *d;
+
     if (p[0] == '/')
     {
-        d = opendir("/");
+        r[0] = 0;
         p = p + 1;
     }
     else
     {
-        d = opendir(".");
         r[0] = '.';
         r[1] = 0;
         rl = 1;
     }
-    
+
+    pthread_mutex_lock(&gDirCacheLock);
+    DirCacheEntry *d = dircache_get(rl ? "." : "/");
     int last = 0;
     char *c = strsep(&p, "/");
     while (c)
     {
-        if (!d)
+        if (!d || last)
         {
+            pthread_mutex_unlock(&gDirCacheLock);
             return 0;
         }
-        
-        if (last)
-        {
-            closedir(d);
-            return 0;
-        }
-        
+
         r[rl] = '/';
         rl += 1;
         r[rl] = 0;
-        
-        struct dirent *e = readdir(d);
-        while (e)
-        {
-            if (strcasecmp(c, e->d_name) == 0)
-            {
-                strcpy(r + rl, e->d_name);
-                rl += strlen(e->d_name);
 
-                closedir(d);
-                d = opendir(r);
-                
+        int i, found = 0;
+        for (i = 0; i < d->count; i++)
+        {
+            if (strcasecmp(c, d->names[i]) == 0)
+            {
+                strcpy(r + rl, d->names[i]);
+                rl += strlen(d->names[i]);
+                found = 1;
                 break;
             }
-            
-            e = readdir(d);
         }
-        
-        if (!e)
+
+        if (found)
+            d = dircache_get(r);
+        else
         {
             strcpy(r + rl, c);
             rl += strlen(c);
             last = 1;
         }
-        
+
         c = strsep(&p, "/");
     }
-    
-    if (d) closedir(d);
+    pthread_mutex_unlock(&gDirCacheLock);
     return 1;
 }
 #endif

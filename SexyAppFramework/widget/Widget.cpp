@@ -27,11 +27,13 @@ Widget::Widget()
 	mTabNext = NULL;
 }
 
+void TodReleaseResources(const std::string& theGroup); // Sexy.TodLib/TodCommon.cpp
+
 Widget::~Widget()
 {	
 #ifdef LOW_MEMORY
 	for (std::string& resource : mLoadedResourceNames)
-		gSexyAppBase->mResourceManager->DeleteResources(resource.c_str());
+		TodReleaseResources(resource);
 #endif
 
 	mColors.clear();

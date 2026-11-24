@@ -350,16 +350,18 @@ void LawnMower::Draw(Graphics* g)
 }
 
 //0x458D10
+extern bool gCheatInfiniteMowers; // R36S: Board.cpp
 void LawnMower::Die()
 {
     mDead = true;
     mApp->RemoveReanimation(mReanimID);
-    if (mBoard->mBonusLawnMowersRemaining > 0 && !mBoard->HasLevelAwardDropped())
+    // R36S: Cheat Codes "Infinite Mowers"
+    if ((mBoard->mBonusLawnMowersRemaining > 0 || (gCheatInfiniteMowers && mApp->mGameScene == GameScenes::SCENE_PLAYING)) && !mBoard->HasLevelAwardDropped())
     {
         LawnMower* aLawnMower = mBoard->mLawnMowers.DataArrayAlloc();
         aLawnMower->LawnMowerInitialize(mRow);
         aLawnMower->mMowerState = LawnMowerState::MOWER_ROLLING_IN;
-        mBoard->mBonusLawnMowersRemaining--;
+        if (mBoard->mBonusLawnMowersRemaining > 0) mBoard->mBonusLawnMowersRemaining--;
     }
 }
 

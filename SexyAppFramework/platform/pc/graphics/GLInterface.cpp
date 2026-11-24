@@ -413,7 +413,12 @@ static void GetBestTextureDimensions(int &theWidth, int &theHeight, bool isEdge,
 	if (!haveInited)
 	{
 		haveInited = true;
-		aGoodTextureSize = new int[MAX_TEXTURE_SIZE];
+		// Cap MAX_TEXTURE_SIZE to prevent bad allocations
+		int safeMaxTextureSize = MAX_TEXTURE_SIZE;
+		if (safeMaxTextureSize < 64) safeMaxTextureSize = 64;
+		if (safeMaxTextureSize > 8192) safeMaxTextureSize = 8192;
+		aGoodTextureSize = new int[safeMaxTextureSize];
+		MAX_TEXTURE_SIZE = safeMaxTextureSize; // Update global to match
 
 		int i;
 		int aPow2 = 1;
@@ -1301,10 +1306,21 @@ int GLInterface::Init(bool IsWindowed)
 		inited = true;
 		glewExperimental = GL_TRUE;
 		const GLenum glewInitResult = glewInit();
+		if (glewInitResult != GLEW_OK)
+		{
+			// GLEW failed, but continue anyway
+		}
 	}
 
-	int aMaxSize;
+	int aMaxSize = 1024;
+	GLenum err = glGetError(); // Clear any existing error
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &aMaxSize);
+	err = glGetError();
+	if (err != GL_NO_ERROR || aMaxSize <= 0 || aMaxSize > 8192)
+	{
+		// Invalid value, use safe default
+		aMaxSize = 1024;
+	}
 	MAX_TEXTURE_SIZE = aMaxSize;
 
 	glClearColor(0, 0, 0, 1);

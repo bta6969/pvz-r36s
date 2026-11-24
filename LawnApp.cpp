@@ -2,12 +2,15 @@
 #include <time.h>
 #include "LawnApp.h"
 #include "Lawn/Board.h"
+#include "Lawn/SeedPacket.h"
+#include "Lawn/Cutscene.h"
 #include "Lawn/Plant.h"
 #include "Lawn/Zombie.h"
 #include "Lawn/Cutscene.h"
 #include "GameConstants.h"
 #include "Lawn/Challenge.h"
 #include "Lawn/ZenGarden.h"
+#include "Lawn/CursorObject.h"
 #include "Sexy.TodLib/Trail.h"
 #include "Lawn/System/Music.h"
 #include "Lawn/System/SaveGame.h"
@@ -112,7 +115,7 @@ LawnApp::LawnApp()
 	mMuteSoundsForCutscene = false;
 	mMusicVolume = 0.85;
 	mSfxVolume = 0.5525;
-	mAutoStartLoadingThread = false;
+	mAutoStartLoadingThread = true;
 	mDebugKeysEnabled = false;
 	mProdName = "PopCap/PlantsVsZombies";
 	std::string aTitleName = "Plants vs. Zombies";
@@ -1134,8 +1137,8 @@ bool LawnApp::KillNewOptionsDialog()
 	if (aNewOptionsDialog == nullptr)
 		return false;
 
-	bool wantWindowed = !aNewOptionsDialog->mFullscreenCheckbox->IsChecked();
-	bool want3D = aNewOptionsDialog->mHardwareAccelerationCheckbox->IsChecked();
+	bool wantWindowed = mIsWindowed; // R36S: sin opcion Full Screen, se mantiene el modo actual
+	bool want3D = Is3DAccelerated(); // R36S: sin opcion 3D Acceleration
 	SwitchScreenMode(wantWindowed, want3D, false);
 
 	KillDialog(Dialogs::DIALOG_NEWOPTIONS);
@@ -1369,7 +1372,9 @@ void LawnApp::Start()
 	if (mLoadingFailed)
 		return;
 
+	SDL_Log("MY_CODE_LAWNAPP_START: Calling SexyAppBase::Start");
 	SexyAppBase::Start();
+	SDL_Log("MY_CODE_LAWNAPP_START: SexyAppBase::Start returned");
 }
 
 //0x4522C0
@@ -1642,8 +1647,519 @@ void LawnApp::UpdatePlayTimeStats()
 }
 
 //0x452650
+// R36S (pruebas): PVZ_TEST_RESTART=1 elige plantas al azar en el selector y, ya en partida, ejecuta el mismo
+// codigo que "Restart Level" -> "Yes" (sin pasar por el dialogo). Sirve para reproducir cuelgues del reinicio.
+static void TestRestartHook(LawnApp* theApp)
+{
+	static const bool aOn = getenv("PVZ_TEST_RESTART") != nullptr;
+	if (!aOn) return;
+	static int aTicks = 0, aRestarts = 0;
+	aTicks++;
+	if (theApp->mSeedChooserScreen && theApp->mGameScene == GameScenes::SCENE_LEVEL_INTRO && theApp->GetDialogCount() == 0)
+	{
+		if (aTicks > 700)
+		{
+			SDL_Log("MY_CODE_TEST: elegir plantas al azar");
+			theApp->mSeedChooserScreen->PickRandomSeeds();
+			aTicks = 0;
+		}
+	}
+	else if (theApp->mBoard && theApp->mGameScene == GameScenes::SCENE_PLAYING && aRestarts < 2 && aTicks > 800)
+	{
+		aRestarts++;
+		aTicks = 0;
+		SDL_Log("MY_CODE_TEST: reinicio %d", aRestarts);
+		theApp->mMusic->StopAllMusic();
+		theApp->mSoundSystem->CancelPausedFoley();
+		theApp->KillNewOptionsDialog();
+		theApp->mBoardResult = BoardResult::BOARDRESULT_RESTART;
+		theApp->mSawYeti = theApp->mBoard->mKilledYeti;
+		theApp->PreNewGame(theApp->mGameMode, false);
+		SDL_Log("MY_CODE_TEST: reinicio %d hecho", aRestarts);
+	}
+	else if (theApp->mGameScene != GameScenes::SCENE_PLAYING && !theApp->mSeedChooserScreen)
+		aTicks = 0;
+}
+
+// Prueba (PVZ_TEST_UI=1): pasa el titulo, abre el cartel de Zombatar y el dialogo de usuario
+// nuevo dos veces (creando el primero) para ver Player / Player1. Re-entrante: los dialogos
+// modales vuelven a llamar a UpdateFrames.
+static void TestUIHook(LawnApp* theApp)
+{
+	static const bool aOn = getenv("PVZ_TEST_UI") != nullptr;
+	if (!aOn) return;
+	static int aTicks = 0, aStage = 0;
+	aTicks++;
+	if (aStage == 0 && theApp->mTitleScreen && theApp->mTitleScreen->mLoadingThreadComplete && aTicks > 200)
+	{
+		aStage = 1; aTicks = 0;
+		theApp->mTitleScreen->MouseDown(0, 0, 1);
+	}
+	else if (aStage == 1 && theApp->mGameSelector && theApp->GetDialogCount() == 0 && aTicks > 400)
+	{
+		aStage = 2; aTicks = 0;
+		SDL_Log("MY_CODE_TEST: zombatar");
+		theApp->mGameSelector->ButtonDepress(111); // GameSelector_Zombatar (privado), modal
+		SDL_Log("MY_CODE_TEST: zombatar cerrado");
+	}
+	else if (aStage == 2 && aTicks > 150)
+	{
+		Dialog* aDlg = theApp->GetDialog(Dialogs::DIALOG_MESSAGE);
+		if (aDlg) { aStage = 3; aTicks = 0; aDlg->ButtonDepress(Dialog::ID_OK); }
+	}
+	else if ((aStage == 3 || aStage == 5) && theApp->GetDialogCount() == 0 && aTicks > 100)
+	{
+		aStage++; aTicks = 0;
+		theApp->DoCreateUserDialog();
+		NewUserDialog* aDlg = (NewUserDialog*)theApp->GetDialog(Dialogs::DIALOG_CREATEUSER);
+		SDL_Log("MY_CODE_TEST: nombre propuesto '%s'", aDlg ? aDlg->GetName().c_str() : "?");
+	}
+	else if (aStage == 4 && aTicks > 150)
+	{
+		aStage = 5; aTicks = 0;
+		theApp->FinishCreateUserDialog(true);
+		SDL_Log("MY_CODE_TEST: usuario creado '%s'", theApp->mPlayerInfo ? theApp->mPlayerInfo->mName.c_str() : "?");
+	}
+}
+
+// Prueba (PVZ_TEST_MODES="16,17,-1,..."): pasa el titulo, elige perfil (PVZ_TEST_PROFILE),
+// activa trucos (PVZ_TEST_CHEATS=1) y recorre modos: cada uno corre PVZ_TEST_TICKS updates
+// (default 2500) y vuelve al menu. -1 = nota de los zombies, -2 = creditos. En el jardin zen riega las plantas.
+// Loguea updates/s (100 = sin lag) por modo.
+extern bool gCheatPlantAnywhere, gCheatFreezeZombies, gCheatMultiPlants; // Board.cpp
+extern bool gCheatFastPlants, gCheatSunRain, gCheatMoneyRain, gCheatInfiniteMowers, gCheatNoZombieWaves, gCheatHitboxes; // Board.cpp
+extern bool gCheatHiddenGames; // ChallengeScreen.cpp
+static void TestModesHook(LawnApp* theApp)
+{
+	static const char* aList = getenv("PVZ_TEST_MODES");
+	if (!aList) return;
+	static int aTicks = 0, aStage = 0, aIdx = 0, aMode = 0, aDlgTicks = 0, aWater = 0;
+	static bool aPicked = false;
+	static std::vector<int> aModes;
+	static Uint32 aWin = 0; static int aWinTicks = 0, aMinUps = 1000, aSumUps = 0, aNumUps = 0, aLastDraws = 0, aMinFps = 1000, aSumFps = 0;
+	static int aPerMode = getenv("PVZ_TEST_TICKS") ? atoi(getenv("PVZ_TEST_TICKS")) : 2500;
+	if (aModes.empty())
+	{
+		for (const char* c = aList; *c; ) { aModes.push_back(atoi(c)); while (*c && *c != ',') c++; if (*c) c++; }
+		aWin = SDL_GetTicks();
+	}
+	aTicks++;
+	// updates por segundo en ventanas de 1 s
+	if (++aWinTicks >= 100)
+	{
+		Uint32 aNow = SDL_GetTicks();
+		int aUps = (int)(aWinTicks * 1000 / std::max<Uint32>(1, aNow - aWin));
+		int aFps = (int)((theApp->mDrawCount - aLastDraws) * 1000 / std::max<Uint32>(1, aNow - aWin));
+		aLastDraws = theApp->mDrawCount;
+		aWin = aNow; aWinTicks = 0;
+		if (aStage == 3) { aMinUps = std::min(aMinUps, aUps); aSumUps += aUps; aNumUps++; aMinFps = std::min(aMinFps, aFps); aSumFps += aFps; }
+	}
+	// dialogos que aparecen solos (tutoriales, avisos): aceptarlos
+	if (aStage == 3 && theApp->GetDialogCount() > 0)
+	{
+		if (++aDlgTicks > 300)
+		{
+			aDlgTicks = 0;
+			for (auto it = theApp->mDialogMap.begin(); it != theApp->mDialogMap.end(); ++it)
+			{
+				SDL_Log("MY_CODE_TEST: modo %d acepta dialogo %d", aMode, it->first);
+				// PVZ_TEST_CONTINUE: en el cartel "Continue Game?" tocar Continue (id 0), no Cancel
+				it->second->ButtonDepress(it->first == Dialogs::DIALOG_CONTINUE && getenv("PVZ_TEST_CONTINUE") ? 0 : Dialog::ID_YES);
+				break;
+			}
+		}
+	}
+	else aDlgTicks = 0;
+
+	if (aStage == 0 && theApp->mTitleScreen && theApp->mTitleScreen->mLoadingThreadComplete && aTicks > 200)
+	{
+		aStage = 1; aTicks = 0;
+		theApp->mTitleScreen->MouseDown(0, 0, 1);
+	}
+	else if (aStage == 1 && theApp->mGameSelector && theApp->GetDialogCount() == 0 && aTicks > 300)
+	{
+		if (const char* aName = getenv("PVZ_TEST_PROFILE"))
+		{
+			PlayerInfo* aProfile = theApp->mProfileMgr->GetProfile(aName);
+			if (aProfile) { theApp->mPlayerInfo = aProfile; theApp->mGameSelector->SyncProfile(false); }
+			SDL_Log("MY_CODE_TEST: perfil '%s' %s nivel=%d monedas=%d", aName, aProfile ? "ok" : "NO EXISTE",
+				aProfile ? aProfile->mLevel : -1, aProfile ? aProfile->mCoins : -1);
+		}
+		if (getenv("PVZ_TEST_CHEATS"))
+		{
+			theApp->mMustacheMode = theApp->mSuperMowerMode = theApp->mFutureMode = theApp->mSukhbirMode = true;
+			theApp->mPinataMode = theApp->CanDoPinataMode();
+			theApp->mDanceMode = theApp->CanDoDanceMode();
+			theApp->mDaisyMode = theApp->CanDoDaisyMode();
+			SDL_Log("MY_CODE_TEST: trucos pinata=%d dance=%d daisy=%d", theApp->mPinataMode, theApp->mDanceMode, theApp->mDaisyMode);
+		}
+		if (getenv("PVZ_TEST_GAMECHEATS")) // Cheat Codes de partida + x3
+		{
+			gCheatUnlimitedSun = gCheatInstantRecharge = gCheatInvinciblePlants = true;
+			gCheatOneHitKills = gCheatAutoCollect = true;
+			if (atoi(getenv("PVZ_TEST_GAMECHEATS")) == 2) { gCheatOneHitKills = false; gCheatPlantAnywhere = gCheatFreezeZombies = gCheatMultiPlants = true; } // 2: congelar + plantar donde sea + multi
+			if (atoi(getenv("PVZ_TEST_GAMECHEATS")) == 3) { gCheatOneHitKills = false; gCheatFreezeZombies = true; gGameSpeed = 2; } // 3: medir render de congelados (sin plantas)
+			// 4: Fast Plants + Sun Rain + Money Rain + Infinite Mowers + Show Hitboxes (x1); 5: No Zombie Waves
+			if (atoi(getenv("PVZ_TEST_GAMECHEATS")) == 4) { gCheatOneHitKills = gCheatUnlimitedSun = false; gCheatFastPlants = gCheatSunRain = gCheatMoneyRain = gCheatInfiniteMowers = gCheatHitboxes = true; }
+			if (atoi(getenv("PVZ_TEST_GAMECHEATS")) == 5) { gCheatNoZombieWaves = true; }
+			gGameSpeed = atoi(getenv("PVZ_TEST_GAMECHEATS")) == 4 ? 2 : 6;
+		}
+		aStage = 2; aTicks = 0;
+	}
+	else if (aStage == 2 && theApp->mGameSelector && theApp->GetDialogCount() == 0 && aTicks > 200)
+	{
+		if (aIdx >= (int)aModes.size())
+		{
+			SDL_Log("MY_CODE_TEST: FIN");
+			aStage = 9;
+			return;
+		}
+		aMode = aModes[aIdx++];
+		aTicks = 0; aPicked = false; aWater = 0; aMinUps = 1000; aSumUps = 0; aNumUps = 0; aMinFps = 1000; aSumFps = 0;
+		aStage = 3;
+		SDL_Log("MY_CODE_TEST: modo %d inicio", aMode);
+		theApp->KillGameSelector();
+		if (aMode == -2)
+			theApp->ShowCreditScreen();
+		else if (aMode < 0)
+			theApp->ShowAwardScreen(AwardType::AWARD_CREDITS_ZOMBIENOTE, false);
+		else
+			theApp->PreNewGame((GameMode)aMode, getenv("PVZ_TEST_CONTINUE") != nullptr); // PVZ_TEST_CONTINUE=1: cargar la partida guardada (Continue)
+	}
+	else if (aStage == 3)
+	{
+		if (theApp->mBoard && aTicks % 1000 == 0)
+			SDL_Log("MY_CODE_TEST: t=%d escena=%d bank=(%d,%d) vis=%d cut=%d chooser=%d", aTicks, (int)theApp->mGameScene,
+				theApp->mBoard->mSeedBank->mX, theApp->mBoard->mSeedBank->mY, theApp->mBoard->mSeedBank->mVisible,
+				theApp->mBoard->mCutScene ? theApp->mBoard->mCutScene->mCutsceneTime : -1, theApp->mSeedChooserScreen != nullptr);
+		if (!aPicked && theApp->mSeedChooserScreen && theApp->GetDialogCount() == 0 && aTicks > 750)
+		{
+			aPicked = true;
+			theApp->mSeedChooserScreen->PickRandomSeeds();
+		}
+		// jardin zen: tomar la regadera, pasar sobre la planta (el juego la resalta en Update) y clicar.
+		// Fases cada 150 ticks: 0 tomar regadera y mover, 40 clicar, 140 verificar riego.
+		static Plant* aZenPlant = nullptr;
+		if (theApp->mBoard && theApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN && theApp->GetDialogCount() == 0
+			&& aTicks > 400 && aWater < 6)
+		{
+			int aPhase = aTicks % 150;
+			if (aPhase == 0)
+			{
+				Rect aRect = theApp->mBoard->GetShovelButtonRect();
+				theApp->mBoard->GetZenButtonRect(GameObjectType::OBJECT_TYPE_WATERING_CAN, aRect);
+				int aX = aRect.mX + aRect.mWidth / 2, aY = aRect.mY + aRect.mHeight / 2;
+				theApp->mWidgetManager->MouseMove(aX, aY);
+				theApp->mWidgetManager->MouseDown(aX, aY, 1);
+				theApp->mWidgetManager->MouseUp(aX, aY, 1);
+				int aN = 0;
+				aZenPlant = nullptr;
+				Plant* aPlant = nullptr;
+				while (theApp->mBoard->IteratePlants(aPlant))
+					if (aPlant->mPottedPlantIndex != -1 && aN++ == aWater) { aZenPlant = aPlant; break; }
+				if (aZenPlant)
+					theApp->mWidgetManager->MouseMove(aZenPlant->mX + 40, aZenPlant->mY + 40);
+				SDL_Log("MY_CODE_TEST: zen regadera cursor=%d", (int)theApp->mBoard->mCursorObject->mCursorType);
+			}
+			else if (aPhase == 40 && aZenPlant)
+			{
+				int aPX = aZenPlant->mX + 40, aPY = aZenPlant->mY + 40;
+				SDL_Log("MY_CODE_TEST: zen clic (%d,%d) resaltada=%d cursor=%d mouse=(%d,%d) zentools=%d", aPX, aPY, aZenPlant->mHighlighted,
+					(int)theApp->mBoard->mCursorObject->mCursorType, theApp->mWidgetManager->mLastMouseX, theApp->mWidgetManager->mLastMouseY,
+					theApp->mBoard->mGridItems.mSize);
+				theApp->mWidgetManager->MouseDown(aPX, aPY, 1);
+				theApp->mWidgetManager->MouseUp(aPX, aPY, 1);
+			}
+			else if (aPhase == 140 && aZenPlant)
+			{
+				PottedPlant* aPotted = theApp->mZenGarden->PottedPlantFromIndex(aZenPlant->mPottedPlantIndex);
+				SDL_Log("MY_CODE_TEST: zen planta %d tipo %d regada_hace=%lld s", aWater, (int)aZenPlant->mSeedType,
+					(long long)(time(nullptr) - aPotted->mLastWateredTime));
+				aWater++;
+			}
+		}
+		// PVZ_TEST_GAMECHEATS: ya jugando, plantar lanzaguisantes en la columna 2 (para ver si los zombies los matan)
+		static bool aPlanted = false;
+		if (getenv("PVZ_TEST_GAMECHEATS") && atoi(getenv("PVZ_TEST_GAMECHEATS")) != 3 && !aPlanted && theApp->mBoard && theApp->mGameScene == GameScenes::SCENE_PLAYING && theApp->mBoard->mMainCounter > 100)
+		{
+			aPlanted = true;
+			for (int aRow = 0; aRow < 5; aRow++) theApp->mBoard->AddPlant(2, aRow, SeedType::SEED_PEASHOOTER, SeedType::SEED_NONE);
+			SDL_Log("MY_CODE_TEST: plantados 5 lanzaguisantes, sol=%d", theApp->mBoard->mSunMoney);
+			if (atoi(getenv("PVZ_TEST_GAMECHEATS")) == 4)
+			{
+				// zombies para Money Rain / Fast Plants, y uno pegado a la casa en la fila 4 para disparar la podadora
+				for (int i = 0; i < 8; i++) { Zombie* aZ = theApp->mBoard->AddZombieInRow(ZombieType::ZOMBIE_NORMAL, i % 4, 0); if (aZ) aZ->mPosX = 450.0f + (i / 4) * 80.0f; }
+				Zombie* aZ = theApp->mBoard->AddZombieInRow(ZombieType::ZOMBIE_NORMAL, 4, 0); if (aZ) aZ->mPosX = 10.0f;
+				theApp->mBoard->mSunMoney = 0;
+				SDL_Log("MY_CODE_TEST: cheats4: 9 zombies, sol=0, dinero=%d", theApp->mPlayerInfo->mCoins);
+			}
+			SDL_Log("MY_CODE_TEST: Plant Anywhere: nenufar en tierra (3,0) -> %d (0=OK), lanzaguisantes encima de otro (2,0) -> %d",
+				(int)theApp->mBoard->CanPlantAt(3, 0, SeedType::SEED_LILYPAD), (int)theApp->mBoard->CanPlantAt(2, 0, SeedType::SEED_PEASHOOTER));
+			if (gCheatMultiPlants)
+			{
+				// Multi Plants: plantar la semilla 0 de la barra en (5,2) como si se clicara
+				Board* aB = theApp->mBoard;
+				int aBefore = aB->mPlants.mSize;
+				aB->mCursorObject->mCursorType = CursorType::CURSOR_TYPE_PLANT_FROM_BANK;
+				aB->mCursorObject->mSeedBankIndex = 0;
+				aB->mCursorObject->mType = aB->mSeedBank->mSeedPackets[0].mPacketType;
+				aB->mCursorObject->mImitaterType = SeedType::SEED_NONE;
+				aB->MouseDownWithPlant(aB->GridToPixelX(5, 2) + 40, aB->GridToPixelY(5, 2) + 40, 1);
+				aB->ClearCursor();
+				SDL_Log("MY_CODE_TEST: Multi Plants: semilla %d, plantas %d -> %d", (int)aB->mSeedBank->mSeedPackets[0].mPacketType, aBefore, aB->mPlants.mSize);
+			}
+		}
+		// PVZ_TEST_GAMECHEATS=3: 25 zombies en el pasto (se congelan con Freeze Zombies) para medir el render
+		static bool aSpawned = false;
+		if (getenv("PVZ_TEST_GAMECHEATS") && atoi(getenv("PVZ_TEST_GAMECHEATS")) == 3 && !aSpawned && theApp->mBoard && theApp->mGameScene == GameScenes::SCENE_PLAYING && theApp->mBoard->mMainCounter > 100)
+		{
+			aSpawned = true;
+			for (int i = 0; i < 25; i++)
+			{
+				Zombie* aZombie = theApp->mBoard->AddZombieInRow(i % 3 == 0 ? ZombieType::ZOMBIE_TRAFFIC_CONE : ZombieType::ZOMBIE_NORMAL, i % 5, 0);
+				if (aZombie) aZombie->mPosX = 250.0f + (i / 5) * 90.0f;
+			}
+			SDL_Log("MY_CODE_TEST: 25 zombies agregados");
+		}
+		if (aTicks > aPerMode)
+		{
+			if (theApp->mBoard)
+			{
+				int aPlants = 0, aZombies = 0, aRecharging = 0;
+				Plant* aPlant = nullptr; while (theApp->mBoard->IteratePlants(aPlant)) aPlants++;
+				Zombie* aZombie = nullptr; while (theApp->mBoard->IterateZombies(aZombie)) aZombies++;
+				for (int i = 0; i < theApp->mBoard->mSeedBank->mNumPackets; i++) aRecharging += theApp->mBoard->mSeedBank->mSeedPackets[i].mRefreshing;
+				SDL_Log("MY_CODE_TEST: tablero sol=%d plantas=%d zombies=%d comidas=%d recargando=%d", theApp->mBoard->mSunMoney, aPlants, aZombies, theApp->mBoard->mPlantsEaten, aRecharging);
+				int aMowers = 0, aCoins = 0;
+				LawnMower* aMower = nullptr; while (theApp->mBoard->IterateLawnMowers(aMower)) aMowers++;
+				Coin* aCoin = nullptr; while (theApp->mBoard->IterateCoins(aCoin)) aCoins++;
+				SDL_Log("MY_CODE_TEST: podadoras=%d monedas_en_pasto=%d dinero=%d ola=%d/%d", aMowers, aCoins, theApp->mPlayerInfo ? theApp->mPlayerInfo->mCoins : -1, theApp->mBoard->mCurrentWave, theApp->mBoard->mNumWaves);
+			}
+			SDL_Log("MY_CODE_TEST: modo %d fin escena=%d board=%d ups_min=%d ups_prom=%d fps_min=%d fps_prom=%d", aMode, (int)theApp->mGameScene,
+				theApp->mBoard != nullptr, aMinUps, aNumUps ? aSumUps / aNumUps : 0, aMinFps, aNumUps ? aSumFps / aNumUps : 0);
+			while (!theApp->mDialogMap.empty()) theApp->KillDialog(theApp->mDialogMap.begin()->first);
+			if (theApp->mAwardScreen || theApp->mCreditScreen)
+			{
+				theApp->KillAwardScreen();
+				theApp->KillCreditScreen();
+				theApp->mMusic->StopAllMusic();
+				theApp->ShowGameSelector();
+			}
+			else
+			{
+				theApp->mBoardResult = BoardResult::BOARDRESULT_QUIT;
+				theApp->DoBackToMain();
+			}
+			aStage = 2; aTicks = 0;
+		}
+	}
+}
+
+// Prueba (PVZ_TEST_CHEATUI=1): menu -> Help -> Cheat Codes (arriba a la izquierda), clic real en Mustache y Sukhbir, OK.
+static void TestCheatUIHook(LawnApp* theApp)
+{
+	static const bool aOn = getenv("PVZ_TEST_CHEATUI") != nullptr;
+	if (!aOn) return;
+	static int aTicks = 0, aStage = 0;
+	aTicks++;
+	auto aClick = [theApp](Widget* theWidget) {
+		int aX = theWidget->mX + theWidget->mWidth / 2, aY = theWidget->mY + theWidget->mHeight / 2;
+		for (WidgetContainer* aParent = theWidget->mParent; aParent && aParent != (WidgetContainer*)theApp->mWidgetManager; aParent = aParent->mParent) { aX += aParent->mX; aY += aParent->mY; }
+		theApp->mWidgetManager->MouseMove(aX, aY);
+		theApp->mWidgetManager->MouseDown(aX, aY, 1);
+		theApp->mWidgetManager->MouseUp(aX, aY, 1);
+		SDL_Log("MY_CODE_TEST: clic (%d,%d)", aX, aY);
+	};
+	if (aStage == 0 && theApp->mTitleScreen && theApp->mTitleScreen->mLoadingThreadComplete && aTicks > 200)
+	{ aStage = 1; aTicks = 0; theApp->mTitleScreen->MouseDown(0, 0, 1); }
+	else if (aStage == 1 && theApp->mGameSelector && theApp->GetDialogCount() == 0 && aTicks > 400)
+	{ aStage = 2; aTicks = 0; theApp->mGameSelector->ButtonDepress(104); } // GameSelector_Help (enum privado)
+	else if (aStage == 2 && aTicks > 300 && theApp->mAwardScreen)
+	{
+		// el boton es dibujado por AwardScreen (no es widget): mover el mouse y clic sobre el
+		// PVZ_TEST_CHEATUI=2: boton "Cheat Codes" (trucos); si no, "Codes"
+		static const bool aGameCheats = atoi(getenv("PVZ_TEST_CHEATUI")) >= 2;
+		GameButton* aBtn = aGameCheats && theApp->mAwardScreen->mCheatsButton ? theApp->mAwardScreen->mCheatsButton : theApp->mAwardScreen->mMenuButton;
+		int aX = aBtn->mX + aBtn->mWidth / 2, aY = aBtn->mY + aBtn->mHeight / 2;
+		SDL_Log("MY_CODE_TEST: help boton '%s' en (%d,%d) %dx%d", aBtn->mLabel.c_str(), aBtn->mX, aBtn->mY, aBtn->mWidth, aBtn->mHeight);
+		aStage = 3; aTicks = 0;
+		theApp->mWidgetManager->MouseMove(aX, aY);
+		theApp->mAwardScreen->Update();
+		theApp->mWidgetManager->MouseDown(aX, aY, 1);
+		theApp->mWidgetManager->MouseUp(aX, aY, 1); // modal: re-entra
+	}
+	else if (aStage >= 3 && aTicks > 250 && theApp->GetDialog(Dialogs::DIALOG_MESSAGE))
+	{
+		aTicks = 0;
+		// aviso de codigo bloqueado (clic en Pinata): cerrarlo
+		SDL_Log("MY_CODE_TEST: aviso bloqueado visible, OK");
+		theApp->GetDialog(Dialogs::DIALOG_MESSAGE)->ButtonDepress(Dialog::ID_OK);
+	}
+	else if (aStage == 3 && aTicks > 200 && !theApp->GetDialog(Dialogs::DIALOG_MESSAGE))
+	{
+		Dialog* aDlg = theApp->GetDialog(Dialogs::DIALOG_CHEAT_CODES);
+		if (aDlg)
+		{
+			aStage = 4; aTicks = 0;
+			// casillas: hijos Checkbox del dialogo, en orden de alta (0 = Mustache, 6 = Sukhbir)
+			std::vector<Widget*> aBoxes;
+			for (Widget* aW : aDlg->mWidgets) if (dynamic_cast<Checkbox*>(aW)) aBoxes.push_back(aW);
+			SDL_Log("MY_CODE_TEST: cheat dialog %dx%d casillas=%d", aDlg->mWidth, aDlg->mHeight, (int)aBoxes.size());
+			if (aBoxes.size() == 7) { aClick(aBoxes[0]); aClick(aBoxes[6]); aClick(aBoxes[3]); }
+			if (aBoxes.size() == 4) for (Widget* aBox : aBoxes) aClick(aBox);
+			if (aBoxes.size() == 18 && atoi(getenv("PVZ_TEST_CHEATUI")) == 3) aClick(aBoxes[17]); // 3: Unlock Hidden Mini-Games
+			SDL_Log("MY_CODE_TEST: aventura_terminada=%d hidden=%d", theApp->HasFinishedAdventure(), gCheatHiddenGames);
+			SDL_Log("MY_CODE_TEST: mustache=%d sukhbir=%d pinata=%d | sun=%d recharge=%d free=%d invincible=%d", theApp->mMustacheMode, theApp->mSukhbirMode, theApp->mPinataMode,
+				gCheatUnlimitedSun, gCheatInstantRecharge, theApp->mEasyPlantingCheat, gCheatInvinciblePlants);
+		}
+	}
+	else if (aStage == 4 && aTicks > 300 && !theApp->GetDialog(Dialogs::DIALOG_MESSAGE))
+	{
+		Dialog* aDlg = theApp->GetDialog(Dialogs::DIALOG_CHEAT_CODES);
+		if (aDlg) { aStage = 5; aTicks = 0; aDlg->ButtonDepress(Dialog::ID_OK); SDL_Log("MY_CODE_TEST: cheat OK"); }
+	}
+	else if (aStage == 5 && aTicks > 200)
+	{
+		aStage = 6;
+		SDL_Log("MY_CODE_TEST: fin cheatui dialogs=%d awardscreen=%d", theApp->GetDialogCount(), theApp->mAwardScreen != nullptr);
+		if (atoi(getenv("PVZ_TEST_CHEATUI")) >= 3) // 3/4: ir a Mini-Games y abrir la pagina Limbo si aparece
+		{
+			aStage = 7; aTicks = 0;
+			theApp->KillAwardScreen(); theApp->KillGameSelector();
+			theApp->ShowChallengeScreen(ChallengePage::CHALLENGE_PAGE_CHALLENGE);
+		}
+	}
+	else if (aStage == 7 && aTicks > 300 && theApp->mChallengeScreen)
+	{
+		aStage = 8; aTicks = 0;
+		ButtonWidget* aLimbo = theApp->mChallengeScreen->mPageButton[ChallengePage::CHALLENGE_PAGE_LIMBO];
+		SDL_Log("MY_CODE_TEST: boton limbo visible=%d", aLimbo->mVisible);
+		if (aLimbo->mVisible) aClick(aLimbo);
+	}
+	else if (aStage == 8 && aTicks > 300)
+	{
+		aStage = 9;
+		int aVis = 0;
+		for (int i = 0; i < NUM_CHALLENGE_MODES; i++) aVis += theApp->mChallengeScreen->mChallengeButtons[i]->mVisible;
+		SDL_Log("MY_CODE_TEST: pagina=%d botones_visibles=%d", theApp->mChallengeScreen->mPageIndex, aVis);
+	}
+}
+
+// Prueba (PVZ_TEST_REPICK=1): aventura 2-1 por primera vez (en memoria: nivel 11, sin terminar),
+// Let's Rock sin puff-shroom -> aviso SEED_CHOOSER_PUFFSHROOM_WARNING traducido. Responde "repick".
+// Modifica el perfil en memoria: restaurar la partida despues.
+static void TestRepickHook(LawnApp* theApp)
+{
+	static const bool aOn = getenv("PVZ_TEST_REPICK") != nullptr;
+	if (!aOn) return;
+	static int aTicks = 0, aStage = 0;
+	aTicks++;
+	if (aStage == 0 && theApp->mTitleScreen && theApp->mTitleScreen->mLoadingThreadComplete && aTicks > 200)
+	{ aStage = 1; aTicks = 0; theApp->mTitleScreen->MouseDown(0, 0, 1); }
+	else if (aStage == 1 && theApp->mGameSelector && theApp->GetDialogCount() == 0 && aTicks > 300)
+	{
+		aStage = 2; aTicks = 0;
+		theApp->mPlayerInfo->mLevel = 11; theApp->mPlayerInfo->mFinishedAdventure = 0;
+		theApp->KillGameSelector();
+		theApp->PreNewGame(GameMode::GAMEMODE_ADVENTURE, false);
+	}
+	else if (aStage == 2 && theApp->mSeedChooserScreen && theApp->GetDialogCount() == 0 && aTicks > 900)
+	{
+		aStage = 3; aTicks = 0;
+		SDL_Log("MY_CODE_TEST: repick primera vez=%d nivel=%d", theApp->IsFirstTimeAdventureMode(), theApp->mBoard ? theApp->mBoard->mLevel : -1);
+		theApp->mSeedChooserScreen->OnStartButton(); // modal: re-entra
+		SDL_Log("MY_CODE_TEST: repick volvio, dialogos=%d", theApp->GetDialogCount());
+	}
+	else if (aStage == 3 && aTicks > 300)
+	{
+		Dialog* aDlg = theApp->GetDialog(Dialogs::DIALOG_CHOOSER_WARNING);
+		if (aDlg)
+		{
+			aStage = 4;
+			SDL_Log("MY_CODE_TEST: aviso '%s'", aDlg->mDialogLines.c_str());
+			aDlg->ButtonDepress(Dialog::ID_NO);
+		}
+	}
+}
+
+// Prueba (PVZ_TEST_SPEED=1, junto con PVZ_TEST_MODES): ya jugando, mide mMainCounter del tablero
+// por segundo real con x1, despues clica el boton de velocidad (x2, x3) y vuelve a medir.
+static void TestSpeedHook(LawnApp* theApp)
+{
+	static const bool aOn = getenv("PVZ_TEST_SPEED") != nullptr;
+	if (!aOn || !theApp->mBoard || theApp->mGameScene != GameScenes::SCENE_PLAYING || !theApp->mBoard->mSpeedButton) return;
+	static int aStage = 0, aStartCounter = 0; static Uint32 aStartTime = 0;
+	Uint32 aNow = SDL_GetTicks();
+	if (aStage % 2 == 0 && aStage < 8)
+	{
+		if (aStage > 0 || theApp->mBoard->mMainCounter > 300)
+		{ aStartCounter = theApp->mBoard->mMainCounter; aStartTime = aNow; aStage++; }
+	}
+	else if (aStage % 2 == 1 && aNow - aStartTime >= 4000)
+	{
+		int aRate = (theApp->mBoard->mMainCounter - aStartCounter) * 1000 / (int)(aNow - aStartTime);
+		SDL_Log("MY_CODE_TEST: velocidad x%.1f -> %d updates de juego/s (normal 100)", gGameSpeed / 2.0f, aRate);
+		aStage++;
+		if (aStage < 8)
+		{
+			GameButton* aBtn = theApp->mBoard->mSpeedButton;
+			int aX = aBtn->mX + aBtn->mWidth / 2, aY = aBtn->mY + aBtn->mHeight / 2 + 10;
+			theApp->mWidgetManager->MouseMove(aX, aY);
+			theApp->mBoard->Update();
+			theApp->mWidgetManager->MouseDown(aX, aY, 1);
+			theApp->mWidgetManager->MouseUp(aX, aY, 1);
+			SDL_Log("MY_CODE_TEST: clic velocidad (%d,%d) -> etiqueta '%s'", aX, aY, aBtn->mLabel.c_str());
+		}
+	}
+}
+
+namespace Sexy { void SetGamepadMode(bool theOn); } // platform/pc/Input.cpp
+
+// Prueba (PVZ_TEST_PAUSEMENU=1, junto con PVZ_TEST_MODES): ya jugando, abre el menu de pausa una vez.
+static void TestPauseMenuHook(LawnApp* theApp)
+{
+	static const bool aOn = getenv("PVZ_TEST_PAUSEMENU") != nullptr;
+	static bool aDone = false;
+	// PVZ_TEST_MAINOPTS=1: abrir Options desde el menu principal (boton Mode visible)
+	static const bool aMain = getenv("PVZ_TEST_MAINOPTS") != nullptr;
+	static int aMainTicks = 0;
+	if (aMain && !aDone)
+	{
+		if (theApp->mTitleScreen && theApp->mTitleScreen->mLoadingThreadComplete && ++aMainTicks == 200) theApp->mTitleScreen->MouseDown(0, 0, 1);
+		if (theApp->mGameSelector && theApp->GetDialogCount() == 0 && ++aMainTicks > 700) { aDone = true; theApp->DoNewOptions(true); }
+		return;
+	}
+	// PVZ_TEST_PAUSECHEATS=1: con el menu de pausa abierto, clic real en "Cheat Codes" (esquina superior derecha)
+	static int aPauseTicks = 0;
+	if (aOn && aDone && getenv("PVZ_TEST_PAUSECHEATS") && ++aPauseTicks == 250)
+	{
+		NewOptionsDialog* aOpts = (NewOptionsDialog*)theApp->GetDialog(Dialogs::DIALOG_NEWOPTIONS);
+		if (aOpts)
+		{
+			int aX = aOpts->mX + aOpts->mCheatsButton->mX + aOpts->mCheatsButton->mWidth / 2;
+			int aY = aOpts->mY + aOpts->mCheatsButton->mY + aOpts->mCheatsButton->mHeight / 2;
+			SDL_Log("MY_CODE_TEST: clic Cheat Codes en pausa (%d,%d)", aX, aY);
+			theApp->mWidgetManager->MouseMove(aX, aY);
+			theApp->mWidgetManager->MouseDown(aX, aY, 1);
+			theApp->mWidgetManager->MouseUp(aX, aY, 1); // modal: re-entra
+		}
+	}
+	if (!aOn || aDone || !theApp->mBoard || theApp->mGameScene != GameScenes::SCENE_PLAYING || theApp->mBoard->mMainCounter < 300) return;
+	aDone = true;
+	if (getenv("PVZ_TEST_PADGRID")) { Sexy::SetGamepadMode(true); return; } // solo poner modo Pad para ver la grilla
+	SDL_Log("MY_CODE_TEST: abre menu de pausa");
+	theApp->DoNewOptions(false);
+}
+
 void LawnApp::UpdateFrames()
 {
+	TestPauseMenuHook(this);
+	TestSpeedHook(this);
+	TestRepickHook(this);
+	TestCheatUIHook(this);
+	TestModesHook(this);
+	TestUIHook(this);
+	TestRestartHook(this);
 	if ((!mActive || mMinimized) && mBoard)
 	{
 		mBoard->ResetFPSStats();
@@ -1669,6 +2185,15 @@ void LawnApp::UpdateFrames()
 	else if (gFastMo)
 	{
 		aUpdateCount = 20;
+	}
+	// R36S: boton de velocidad del tablero (x2/x3): mas updates por cuadro solo mientras se juega
+	else if (gGameSpeed > 2 && mBoard && mGameScene == GameScenes::SCENE_PLAYING && !mBoard->mPaused && GetDialogCount() == 0)
+	{
+		// gGameSpeed en medios: acumular para que x1.5 de 3 updates cada 2 cuadros
+		static int aHalfSteps = 0;
+		aHalfSteps += gGameSpeed;
+		aUpdateCount = aHalfSteps / 2;
+		aHalfSteps %= 2;
 	}
 
 	for (int i = 0; i < aUpdateCount; i++)
@@ -1734,15 +2259,23 @@ void LawnApp::LoadGroup(const char* theGroupName, int theGroupAveMsToLoad)
 //0x4528E0
 void LawnApp::LoadingThreadProc()
 {
+	SDL_Log("MY_CODE_LOADTHREAD: LawnApp::LoadingThreadProc started");
 	if (!TodLoadResources("LoaderBar"))
+	{
+		SDL_Log("MY_CODE_LOADTHREAD: TodLoadResources(LoaderBar) failed, returning");
 		return;
+	}
 
+	SDL_Log("MY_CODE_LOADTHREAD: TodLoadResources(LoaderBar) succeeded");
 	TodStringListLoad("Properties/LawnStrings.txt");
+	SDL_Log("MY_CODE_LOADTHREAD: TodStringListLoad done");
 
 	if (mTitleScreen)
 	{
 		mTitleScreen->mLoaderScreenIsLoaded = true;
 	}
+	SDL_Log("MY_CODE_LOADTHREAD: mLoaderScreenIsLoaded set to true");
+	fflush(stdout);
 
 	const char* groups[] = { "LoadingFonts", "LoadingImages", "LoadingSounds" };
 	int group_ave_ms_to_load[] = { 54, 9, 54 };
@@ -1761,48 +2294,84 @@ void LawnApp::LoadingThreadProc()
 	TodHesitationBracket aHesitationResources("Resources");
 	TodHesitationTrace("loading thread start");
 
+	SDL_Log("MY_CODE_LOADTHREAD: About to LoadGroup LoadingImages");
 	LoadGroup("LoadingImages", 9);
+	SDL_Log("MY_CODE_LOADTHREAD: LoadGroup LoadingImages done");
+	SDL_Log("MY_CODE_LOADTHREAD: About to LoadGroup LoadingFonts");
 	LoadGroup("LoadingFonts", 54);
+	SDL_Log("MY_CODE_LOADTHREAD: LoadGroup LoadingFonts done");
 	if (mLoadingFailed || mShutdown || mCloseRequest)
+	{
+		SDL_Log("MY_CODE_LOADTHREAD: Early return due to loading failed/shutdown/close");
 		return;
+	}
 
 	aHesitationResources.EndBracket();
 	TodTrace("loading '%s' %d ms", "resources", (int)aTimer.GetDuration());
 
+	SDL_Log("MY_CODE_LOADTHREAD: About to MusicInit");
 	mMusic->MusicInit();
+	SDL_Log("MY_CODE_LOADTHREAD: MusicInit done");
 	// aDuration goes unused
 	//int aDuration = max(aTimer.GetDuration(), 0.0);
 	aTimer.Start();
 
+	SDL_Log("MY_CODE_LOADTHREAD: About to create PoolEffect");
 	mPoolEffect = new PoolEffect();
+	SDL_Log("MY_CODE_LOADTHREAD: PoolEffect created, initializing");
 	mPoolEffect->PoolEffectInitialize();
+	SDL_Log("MY_CODE_LOADTHREAD: PoolEffectInitialize done");
+
+	SDL_Log("MY_CODE_LOADTHREAD: About to create ZenGarden");
 	mZenGarden = new ZenGarden();
+	SDL_Log("MY_CODE_LOADTHREAD: ZenGarden created");
+
+	SDL_Log("MY_CODE_LOADTHREAD: About to create ReanimatorCache");
 	mReanimatorCache = new ReanimatorCache();
+	SDL_Log("MY_CODE_LOADTHREAD: ReanimatorCache created, initializing");
 	mReanimatorCache->ReanimatorCacheInitialize();
+	SDL_Log("MY_CODE_LOADTHREAD: ReanimatorCacheInitialize done");
+
+	SDL_Log("MY_CODE_LOADTHREAD: About to TodFoleyInitialize");
 	TodFoleyInitialize(gLawnFoleyParamArray, LENGTH(gLawnFoleyParamArray));
+	SDL_Log("MY_CODE_LOADTHREAD: TodFoleyInitialize done");
 
 	TodTrace("loading '%s' %d ms", "stuff", (int)aTimer.GetDuration());
 	aTimer.Start();
 
+	SDL_Log("MY_CODE_LOADTHREAD: About to TrailLoadDefinitions");
 	TrailLoadDefinitions(gLawnTrailArray, LENGTH(gLawnTrailArray));
+	SDL_Log("MY_CODE_LOADTHREAD: TrailLoadDefinitions done");
 	TodTrace("loading '%s' %d ms", "trail", (int)aTimer.GetDuration());
 	aTimer.Start();
 	TodHesitationTrace("trail");
-	
+
+	SDL_Log("MY_CODE_LOADTHREAD: About to TodParticleLoadDefinitions");
 	TodParticleLoadDefinitions(gLawnParticleArray, LENGTH(gLawnParticleArray));
+	SDL_Log("MY_CODE_LOADTHREAD: TodParticleLoadDefinitions done");
 	//aDuration = max(aTimer.GetDuration(), 0.0);
 	aTimer.Start();
 
+	SDL_Log("MY_CODE_LOADTHREAD: About to PreloadForUser");
 	PreloadForUser();
+	SDL_Log("MY_CODE_LOADTHREAD: PreloadForUser done");
 	if (mLoadingFailed || mShutdown || mCloseRequest)
+	{
+		SDL_Log("MY_CODE_LOADTHREAD: Early return due to loading failed/shutdown/close after PreloadForUser");
 		return;
+	}
 
 	//aDuration = max(aTimer.GetDuration(), 0.0);
 	aTimer.Start();
 
+	SDL_Log("MY_CODE_LOADTHREAD: About to GetNumPreloadingTasks");
 	GetNumPreloadingTasks();
+	SDL_Log("MY_CODE_LOADTHREAD: GetNumPreloadingTasks done");
+	SDL_Log("MY_CODE_LOADTHREAD: About to LoadGroup LoadingSounds");
 	LoadGroup("LoadingSounds", 54);
+	SDL_Log("MY_CODE_LOADTHREAD: LoadGroup LoadingSounds done");
 	TodHesitationTrace("finished loading");
+	SDL_Log("MY_CODE_LOADTHREAD: LawnApp::LoadingThreadProc completed successfully");
 }
 
 //0x452C60
@@ -3233,6 +3802,12 @@ void LawnApp::PreloadForUser()
 			}
 		}
 	}
+#else
+	// R36S (LOW_MEMORY): precargar durante la barra del titulo lo que necesita el menu principal,
+	// para que "Click to Start" no congele ~1 s cargando la pantalla del selector.
+	ReanimatorEnsureDefinitionLoaded(ReanimationType::REANIM_SELECTOR_SCREEN, true);
+	if (!mShutdown && !mCloseRequest)
+		TodLoadResources("DelayLoad_Zombatar");
 #endif
 
 	if (mCompletedLoadingThreadTasks != aNumTasks)
@@ -3503,10 +4078,7 @@ void LawnApp::SwitchScreenMode(bool wantWindowed, bool is3d, bool force)
 	SexyAppBase::SwitchScreenMode(wantWindowed, is3d, force);
 
 	NewOptionsDialog* aNewOptionsDialog = (NewOptionsDialog*)GetDialog(Dialogs::DIALOG_NEWOPTIONS);
-	if (aNewOptionsDialog)
-	{
-		aNewOptionsDialog->mFullscreenCheckbox->SetChecked(!mIsWindowed);
-	}
+	(void)aNewOptionsDialog; // R36S: la opcion Full Screen se quito del dialogo
 }
 
 /* #################################################################################################### */

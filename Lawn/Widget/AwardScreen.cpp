@@ -1,6 +1,7 @@
 #include "../Plant.h"
 #include "../Board.h"
 #include "GameButton.h"
+#include "NewOptionsDialog.h"
 #include "StoreScreen.h"
 #include "AwardScreen.h"
 #include "../ZenGarden.h"
@@ -140,6 +141,7 @@ AwardScreen::AwardScreen(LawnApp* theApp, AwardType theAwardType, bool theShowin
 	mContinueButton->mBtnNoDraw = true;
 	mContinueButton->mDisabled = true;
 
+	mCheatsButton = nullptr;
 	mMenuButton = new GameButton(AwardScreen::AwardScreen_Menu);
 	mMenuButton->SetLabel("[AWARD_MAIN_MENU_BUTTON]");
 	mMenuButton->mButtonImage = Sexy::IMAGE_SEEDCHOOSER_BUTTON2;
@@ -178,8 +180,20 @@ AwardScreen::AwardScreen(LawnApp* theApp, AwardType theAwardType, bool theShowin
 	else if (mAwardType == AWARD_HELP_ZOMBIENOTE)
 	{
 		mStartButton->SetLabel("[MAIN_MENU_BUTTON]");
-		mMenuButton->mBtnNoDraw = true;
-		mMenuButton->mDisabled = true;
+		// R36S: el boton chico de arriba abre "Codes" (arriba a la izquierda) y otro igual debajo "Cheat Codes"
+		mMenuButton->SetLabel(__S("Codes"));
+		mMenuButton->Resize(12, 16, 111, 26);
+		mCheatsButton = new GameButton(AwardScreen::AwardScreen_Menu);
+		mCheatsButton->SetLabel(__S("Cheat Codes"));
+		mCheatsButton->mButtonImage = Sexy::IMAGE_SEEDCHOOSER_BUTTON2;
+		mCheatsButton->mOverImage = Sexy::IMAGE_SEEDCHOOSER_BUTTON2_GLOW;
+		mCheatsButton->mDownImage = nullptr;
+		mCheatsButton->SetFont(Sexy::FONT_BRIANNETOD12);
+		mCheatsButton->mColors[ButtonWidget::COLOR_LABEL] = Color(42, 42, 90);
+		mCheatsButton->mColors[ButtonWidget::COLOR_LABEL_HILITE] = Color(42, 42, 90);
+		mCheatsButton->mParentWidget = this;
+		mCheatsButton->Resize(12, 46, 111, 26);
+		mCheatsButton->mTextOffsetY = 1;
 	}
 	else if (!mApp->IsAdventureMode())
 	{
@@ -239,6 +253,7 @@ AwardScreen::~AwardScreen()
 	if (mStartButton) delete mStartButton;
 	if (mContinueButton) delete mContinueButton; // @Patoke: add new button
 	if (mMenuButton) delete mMenuButton;
+	delete mCheatsButton;
 }
 
 bool AwardScreen::IsPaperNote()
@@ -301,6 +316,9 @@ void AwardScreen::Draw(Graphics* g)
 		g->DrawImage(Sexy::IMAGE_BACKGROUND1, -700, -300, 2800, 1200);
 		g->DrawImage(Sexy::IMAGE_ZOMBIE_NOTE, 80, 80);
 		g->DrawImage(Sexy::IMAGE_ZOMBIE_NOTE_HELP, 131, 132);
+		// R36S: creditos del port
+		TodDrawString(g, __S("Credits for @bta6969 ;)"), BOARD_WIDTH - 12 + 2, BOARD_HEIGHT - 14 + 2, Sexy::FONT_BRIANNETOD16, Color(0, 0, 0, 160), DrawStringJustification::DS_ALIGN_RIGHT);
+		TodDrawString(g, __S("Credits for @bta6969 ;)"), BOARD_WIDTH - 12, BOARD_HEIGHT - 14, Sexy::FONT_BRIANNETOD16, Color(255, 255, 255), DrawStringJustification::DS_ALIGN_RIGHT);
 	}
 	else if (mAwardType != AWARD_ACHIEVEMENTONLY) // @Patoke: add check
 	{
@@ -406,6 +424,7 @@ void AwardScreen::Draw(Graphics* g)
 
 	mStartButton->Draw(g);
 	mMenuButton->Draw(g);
+	if (mCheatsButton) mCheatsButton->Draw(g);
 	mContinueButton->Draw(g); // @Patoke: add call
 
 	int aFadeInAlpha = TodAnimateCurve(180, 0, mFadeInCounter, 255, 0, CURVE_LINEAR);
@@ -437,8 +456,9 @@ void AwardScreen::Update()
 	if (mApp->GetDialogCount() > 0) return;
 	mStartButton->Update();
 	mMenuButton->Update();
+	if (mCheatsButton) mCheatsButton->Update();
 	mContinueButton->Update(); // @Patoke: add call
-	mApp->SetCursor(mStartButton->IsMouseOver() || mMenuButton->IsMouseOver() ? CURSOR_HAND : CURSOR_POINTER);
+	mApp->SetCursor(mStartButton->IsMouseOver() || mMenuButton->IsMouseOver() || (mCheatsButton && mCheatsButton->IsMouseOver()) ? CURSOR_HAND : CURSOR_POINTER);
 	MarkDirty();
 	if (mFadeInCounter > 0) mFadeInCounter--;
 }
@@ -562,7 +582,8 @@ void AwardScreen::MouseDown(int x, int y, int theClickCount)
 		mStartButton->Update(); // @Patoke: implemented
 		mMenuButton->Update();
 		mContinueButton->Update();
-		if (mStartButton->IsMouseOver() || mMenuButton->IsMouseOver())
+		if (mCheatsButton) mCheatsButton->Update();
+		if (mStartButton->IsMouseOver() || mMenuButton->IsMouseOver() || (mCheatsButton && mCheatsButton->IsMouseOver()))
 			mApp->PlaySample(Sexy::SOUND_TAP);
 	}
 }
@@ -578,7 +599,11 @@ void AwardScreen::MouseUp(int x, int y, int theClickCount)
 			StartButtonPressed();
 		if (mContinueButton->IsMouseOver()) // @Patoke: add call
 			AchievementsContinuePressed();
-		if (mMenuButton->IsMouseOver())
+		if (mCheatsButton && mCheatsButton->IsMouseOver())
+			ShowCheatCodesDialog(mApp, true);
+		else if (mMenuButton->IsMouseOver() && mAwardType == AWARD_HELP_ZOMBIENOTE)
+			ShowCheatCodesDialog(mApp, false);
+		else if (mMenuButton->IsMouseOver())
 		{
 			mApp->KillAwardScreen();
 			mApp->ShowGameSelector();

@@ -1,3 +1,21 @@
+# re-plants-vs-zombies - R36S (ArkOS) port
+
+This branch (`r36s`) adds a port for the R36S handheld running ArkOS (KMS/DRM + OpenGL ES 2, 640x480).
+No PortMaster or gptokeyb needed: the game reads the gamepad natively (R36S mapping built in).
+
+- Software cursor moved with the left stick / D-pad, limited to the real screen size.
+- Pad mode for the lawn (D-pad moves by tiles), shovel on X, Y = pause, Select+Start = quit.
+- Launcher with a boot progress screen: `r36s_dev/Plants Vs Zombies.sh` (goes in `/roms2/ports` or `/roms/ports`).
+- Extra Cheat Codes in Help (including Hidden Mini-Games), speed button, hidden mini-games unlock after Adventure.
+- Developer notes (Spanish) and test tools: `r36s_dev/`.
+
+**Game data is not included.** You need your own copy of PvZ GOTY: put `main.pak` and `properties/`
+next to the executable (see below).
+
+Build on the R36S itself: `cmake -B build && make -C build -j2` (`-j4` can run out of RAM).
+
+---
+
 # re-plants-vs-zombies fork
 
 Fork of Patoke's PVZ GOTY decompilation with the following objectives:

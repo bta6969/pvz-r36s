@@ -4,6 +4,7 @@
 #include "graphics/GLInterface.h"
 #include "SexyAppBase.h"
 #include "Image.h"
+#include <SDL.h>
 
 using namespace Sexy;
 
@@ -26,11 +27,16 @@ GLImage::~GLImage()
 
 void GLImage::Create(int theWidth, int theHeight)
 {
+	SDL_Log("MY_CODE_GLIMAGE: Create called with theWidth=%d, theHeight=%d", theWidth, theHeight);
 	delete [] mBits;
 
 	mBits = NULL;
 
-	BitsChanged();	
+	mWidth = theWidth;
+	mHeight = theHeight;
+
+	BitsChanged();
+	SDL_Log("MY_CODE_GLIMAGE: Create done, mWidth=%d, mHeight=%d", mWidth, mHeight);
 }
 
 void GLImage::FillScanLinesWithCoverage(Span* theSpans, int theSpanCount, const Color& theColor, int theDrawMode, const BYTE* theCoverage, int theCoverX, int theCoverY, int theCoverWidth, int theCoverHeight)

@@ -673,6 +673,7 @@ static SDL_AudioSpec *Mix_LoadMusic_RW(SDL_RWops *src, int freesrc, SDL_AudioSpe
     void *music = NULL;
     Sint64 start;
     SDL_bool playing;
+    SDL_bool need_lock;
     MusicFragment *first = NULL, *last = NULL, *fragment = NULL;
     int count = 0;
     int fragment_size;
@@ -725,7 +726,13 @@ static SDL_AudioSpec *Mix_LoadMusic_RW(SDL_RWops *src, int freesrc, SDL_AudioSpe
         return NULL;
     }
 
-    Mix_LockAudio();
+    /* R36S: decodificar sin bloquear el callback de audio. Mantener el lock durante toda la
+       decodificacion de un .ogg dejaba al mixer sin datos (ALSA underrun) mientras se cargaban
+       los sonidos. Solo MIDI usa estado global del decodificador. */
+    need_lock = (music_type == MUS_MID) ? SDL_TRUE : SDL_FALSE;
+    if (need_lock) {
+        Mix_LockAudio();
+    }
 
     if (interface->Play) {
         interface->Play(music, 1);
@@ -774,7 +781,9 @@ static SDL_AudioSpec *Mix_LoadMusic_RW(SDL_RWops *src, int freesrc, SDL_AudioSpe
         interface->Delete(music);
     }
 
-    Mix_UnlockAudio();
+    if (need_lock) {
+        Mix_UnlockAudio();
+    }
 
     if (count > 0) {
         *audio_len = (count - 1) * fragment_size + last->size;

@@ -1,7 +1,12 @@
 #include <SDL.h>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
 
-#include <GL/glew.h>
-#include <GL/glext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 
 #include <glm/glm.hpp>
 #include <glm/ext.hpp>
@@ -13,11 +18,125 @@
 #include "misc/CritSect.h"
 #include "graphics/Graphics.h"
 #include "graphics/MemoryImage.h"
+#include "widget/WidgetManager.h"
+// GLPlatform.h includes glad/gles2.h which conflicts with GLES2/gl2.h
+// We need the macro definitions from GLPlatform.h but not the header include
+// So we define them here instead
+#define GLSL_VERT_MACROS \
+	"#define VERT_IN attribute\n" \
+	"#define V2F varying\n"
+
+#define GLSL_FRAG_MACROS \
+	"#define V2F varying\n" \
+	"#define FRAG_OUT gl_FragColor\n" \
+	"#define TEX2D texture2D\n"
+
+extern bool gDesktopGLFallback;
+// DDInterface::RESULT_OK is defined in graphics/unused/DDInterface.h
+// Since we're using GLInterface (not DDInterface), define the constant here
+#define DDINTERFACE_RESULT_OK 0
 
 #define MAX_VERTICES 16384
 #define GetColorFromTriVertex(theVertex, theColor) (theVertex.color?theVertex.color:theColor)
 
 using namespace Sexy;
+
+// GLES2 function pointers - loaded via SDL_GL_GetProcAddress
+// Using 'gles_' prefix to avoid conflict with GLES2 header declarations
+static void (*glesGenBuffers)(GLsizei, GLuint*) = nullptr;
+static void (*glesBindBuffer)(GLenum, GLuint) = nullptr;
+static void (*glesBufferData)(GLenum, GLsizeiptr, const void*, GLenum) = nullptr;
+static void (*glesVertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*) = nullptr;
+static void (*glesEnableVertexAttribArray)(GLuint) = nullptr;
+static void (*glesDrawArrays)(GLenum, GLint, GLsizei) = nullptr;
+static void (*glesDeleteTextures)(GLsizei, const GLuint*) = nullptr;
+static void (*glesGenTextures)(GLsizei, GLuint*) = nullptr;
+static void (*glesBindTexture)(GLenum, GLuint) = nullptr;
+static void (*glesTexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*) = nullptr;
+static void (*glesTexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*) = nullptr;
+static void (*glesTexParameteri)(GLenum, GLenum, GLint) = nullptr;
+static void (*glesEnable)(GLenum) = nullptr;
+static void (*glesDisable)(GLenum) = nullptr;
+static void (*glesBlendFunc)(GLenum, GLenum) = nullptr;
+static void (*glesClearColor)(GLfloat, GLfloat, GLfloat, GLfloat) = nullptr;
+static void (*glesClear)(GLbitfield) = nullptr;
+static void (*glesViewport)(GLint, GLint, GLsizei, GLsizei) = nullptr;
+static void (*glesGetIntegerv)(GLenum, GLint*) = nullptr;
+static GLenum (*glesGetError)() = nullptr;
+static void (*glesActiveTexture)(GLenum) = nullptr;
+static void (*glesUniform1i)(GLint, GLint) = nullptr;
+static void (*glesUniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*) = nullptr;
+static GLuint (*glesCreateShader)(GLenum) = nullptr;
+static void (*glesShaderSource)(GLuint, GLsizei, const GLchar* const*, const GLint*) = nullptr;
+static void (*glesCompileShader)(GLuint) = nullptr;
+static void (*glesGetShaderiv)(GLuint, GLenum, GLint*) = nullptr;
+static void (*glesGetShaderInfoLog)(GLuint, GLsizei, GLsizei*, GLchar*) = nullptr;
+static GLuint (*glesCreateProgram)() = nullptr;
+static void (*glesAttachShader)(GLuint, GLuint) = nullptr;
+static void (*glesLinkProgram)(GLuint) = nullptr;
+static void (*glesGetProgramiv)(GLuint, GLenum, GLint*) = nullptr;
+static void (*glesGetProgramInfoLog)(GLuint, GLsizei, GLsizei*, GLchar*) = nullptr;
+static void (*glesValidateProgram)(GLuint) = nullptr;
+static void (*glesDeleteShader)(GLuint) = nullptr;
+static void (*glesUseProgram)(GLuint) = nullptr;
+static void (*glesDetachShader)(GLuint, GLuint) = nullptr;
+static void (*glesBindAttribLocation)(GLuint, GLuint, const GLchar*) = nullptr;
+static GLint (*glesGetUniformLocation)(GLuint, const GLchar*) = nullptr;
+static void (*glesGetActiveUniform)(GLuint, GLuint, GLsizei, GLsizei*, GLint*, GLenum*, GLchar*) = nullptr;
+static void (*glesGetActiveAttrib)(GLuint, GLuint, GLsizei, GLsizei*, GLint*, GLenum*, GLchar*) = nullptr;
+static GLint (*glesGetAttribLocation)(GLuint, const GLchar*) = nullptr;
+
+static void LoadGLES2Functions();
+static void EnsureGLES2FunctionsLoaded(GLInterface* glInterface);
+
+static void LoadGLES2Functions()
+{
+    glesGenBuffers = (void(*)(GLsizei, GLuint*))SDL_GL_GetProcAddress("glGenBuffers");
+    glesBindBuffer = (void(*)(GLenum, GLuint))SDL_GL_GetProcAddress("glBindBuffer");
+    glesBufferData = (void(*)(GLenum, GLsizeiptr, const void*, GLenum))SDL_GL_GetProcAddress("glBufferData");
+    glesVertexAttribPointer = (void(*)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*))SDL_GL_GetProcAddress("glVertexAttribPointer");
+    glesEnableVertexAttribArray = (void(*)(GLuint))SDL_GL_GetProcAddress("glEnableVertexAttribArray");
+    glesDrawArrays = (void(*)(GLenum, GLint, GLsizei))SDL_GL_GetProcAddress("glDrawArrays");
+    glesDeleteTextures = (void(*)(GLsizei, const GLuint*))SDL_GL_GetProcAddress("glDeleteTextures");
+    glesGenTextures = (void(*)(GLsizei, GLuint*))SDL_GL_GetProcAddress("glGenTextures");
+    glesBindTexture = (void(*)(GLenum, GLuint))SDL_GL_GetProcAddress("glBindTexture");
+    glesTexImage2D = (void(*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*))SDL_GL_GetProcAddress("glTexImage2D");
+    glesTexSubImage2D = (void(*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*))SDL_GL_GetProcAddress("glTexSubImage2D");
+    glesTexParameteri = (void(*)(GLenum, GLenum, GLint))SDL_GL_GetProcAddress("glTexParameteri");
+    glesEnable = (void(*)(GLenum))SDL_GL_GetProcAddress("glEnable");
+    glesDisable = (void(*)(GLenum))SDL_GL_GetProcAddress("glDisable");
+    glesBlendFunc = (void(*)(GLenum, GLenum))SDL_GL_GetProcAddress("glBlendFunc");
+    glesClearColor = (void(*)(GLfloat, GLfloat, GLfloat, GLfloat))SDL_GL_GetProcAddress("glClearColor");
+    glesClear = (void(*)(GLbitfield))SDL_GL_GetProcAddress("glClear");
+    glesViewport = (void(*)(GLint, GLint, GLsizei, GLsizei))SDL_GL_GetProcAddress("glViewport");
+    glesGetIntegerv = (void(*)(GLenum, GLint*))SDL_GL_GetProcAddress("glGetIntegerv");
+    glesGetError = (GLenum(*)())SDL_GL_GetProcAddress("glGetError");
+    glesActiveTexture = (void(*)(GLenum))SDL_GL_GetProcAddress("glActiveTexture");
+    glesUniform1i = (void(*)(GLint, GLint))SDL_GL_GetProcAddress("glUniform1i");
+    glesUniformMatrix4fv = (void(*)(GLint, GLsizei, GLboolean, const GLfloat*))SDL_GL_GetProcAddress("glUniformMatrix4fv");
+    glesCreateShader = (GLuint(*)(GLenum))SDL_GL_GetProcAddress("glCreateShader");
+    glesShaderSource = (void(*)(GLuint, GLsizei, const GLchar* const*, const GLint*))SDL_GL_GetProcAddress("glShaderSource");
+    glesCompileShader = (void(*)(GLuint))SDL_GL_GetProcAddress("glCompileShader");
+    glesGetShaderiv = (void(*)(GLuint, GLenum, GLint*))SDL_GL_GetProcAddress("glGetShaderiv");
+    glesGetShaderInfoLog = (void(*)(GLuint, GLsizei, GLsizei*, GLchar*))SDL_GL_GetProcAddress("glGetShaderInfoLog");
+    glesCreateProgram = (GLuint(*)())SDL_GL_GetProcAddress("glCreateProgram");
+    glesAttachShader = (void(*)(GLuint, GLuint))SDL_GL_GetProcAddress("glAttachShader");
+    glesLinkProgram = (void(*)(GLuint))SDL_GL_GetProcAddress("glLinkProgram");
+    glesGetProgramiv = (void(*)(GLuint, GLenum, GLint*))SDL_GL_GetProcAddress("glGetProgramiv");
+    glesGetProgramInfoLog = (void(*)(GLuint, GLsizei, GLsizei*, GLchar*))SDL_GL_GetProcAddress("glGetProgramInfoLog");
+    glesValidateProgram = (void(*)(GLuint))SDL_GL_GetProcAddress("glValidateProgram");
+    glesDeleteShader = (void(*)(GLuint))SDL_GL_GetProcAddress("glDeleteShader");
+    glesUseProgram = (void(*)(GLuint))SDL_GL_GetProcAddress("glUseProgram");
+    glesDetachShader = (void(*)(GLuint, GLuint))SDL_GL_GetProcAddress("glDetachShader");
+    glesBindAttribLocation = (void(*)(GLuint, GLuint, const GLchar*))SDL_GL_GetProcAddress("glBindAttribLocation");
+    glesGetUniformLocation = (GLint(*)(GLuint, const GLchar*))SDL_GL_GetProcAddress("glGetUniformLocation");
+    glesGetActiveUniform = (void(*)(GLuint, GLuint, GLsizei, GLsizei*, GLint*, GLenum*, GLchar*))SDL_GL_GetProcAddress("glGetActiveUniform");
+    glesGetActiveAttrib = (void(*)(GLuint, GLuint, GLsizei, GLsizei*, GLint*, GLenum*, GLchar*))SDL_GL_GetProcAddress("glGetActiveAttrib");
+    glesGetAttribLocation = (GLint(*)(GLuint, const GLchar*))SDL_GL_GetProcAddress("glGetAttribLocation");
+
+    printf("  LoadGLES2Functions: glesCreateShader=%p, glesCreateProgram=%p\n", glesCreateShader, glesCreateProgram);
+    fflush(stdout);
+}
 
 static int gMinTextureWidth;
 static int gMinTextureHeight;
@@ -27,168 +146,310 @@ static int gSupportedPixelFormats;
 static bool gTextureSizeMustBePow2;
 static int MAX_TEXTURE_SIZE;
 static bool gLinearFilter = false;
+bool gDesktopGLFallback = false;
 
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
+static int gFrameCount = 0;
+static const bool gGLVerbose = getenv("PVZ_GLVERBOSE") != NULL;
+static const bool gGLProfile = getenv("PVZ_PROFILE") != NULL;
+namespace Sexy { extern bool gHideSoftCursor; extern bool gNavHighlight; extern Rect gNavHighlightRect; } // modo joystick (Input.cpp / GamepadNav.cpp)
+static int gDrawCount = 0;
+static int gBltCount = 0;
+static bool gGLES2FunctionsLoaded = false;
+static bool gShaderInitialized = false;
+
 static GLVertex* gVertices;
 static int gNumVertices;
 static GLenum gVertexMode;
 static GLuint gProgram;
-static GLuint gVao, gVbo;
-static GLint gUfViewMtx, gUfProjMtx, gUfTexture, gUfUseTexture;
+static GLuint gVbo;
+static GLint gUfViewMtx, gUfProjMtx, gUfTexture, gUfUseTexture, gUfPremul;
+
+// ---------------------------------------------------------------------------
+// Batcher (R36S): antes cada sprite/letra hacia glBufferData + glDrawArrays propio
+// (>1000 por cuadro en pantallas con mucho texto -> ~110 ms por cuadro en Mali-G31).
+// Ahora las primitivas se convierten a GL_TRIANGLES y se acumulan mientras el estado
+// (textura, UseTexture, blend, filtro) no cambie. El estado de dibujo es "deseado"
+// (gWant*) y se aplica recien al emitir el lote en GfxFlushBatch().
+// ---------------------------------------------------------------------------
+static GLuint gWantTex = 0;
+static int gWantUseTex = 0;
+static GLenum gWantSrc = GL_SRC_ALPHA, gWantDst = GL_ONE_MINUS_SRC_ALPHA;
+
+// R36S: los modos normal (SRC_ALPHA, 1-SRC_ALPHA) y aditivo (SRC_ALPHA, ONE) se dibujan con el mismo
+// blend premultiplicado (ONE, 1-SRC_ALPHA): el shader multiplica rgb por alfa y, si el vertice es aditivo
+// (position.z = 1), deja alfa en 0 -> dst + rgb*a. Asi alternar normal/aditivo (zombies congelados o
+// hipnotizados, brillos) ya no corta el lote. Resultado en pantalla identico.
+struct GfxState
+{
+	GLuint mTex; int mUseTex; GLenum mSrc, mDst; bool mLinear; int mPremul;
+	bool operator==(const GfxState& o) const { return mTex == o.mTex && mUseTex == o.mUseTex && mSrc == o.mSrc && mDst == o.mDst && mLinear == o.mLinear && mPremul == o.mPremul; }
+};
+static GfxState gBatchState;                 // estado de los vertices acumulados
+static GLuint gAppliedTex = 0xFFFFFFFF;      // lo que GL tiene realmente (cache para evitar llamadas)
+static int gAppliedUseTex = -1;
+static int gAppliedPremul = -1;
+static GLenum gAppliedSrc = 0, gAppliedDst = 0;
+static GLuint aFilterTex = 0xFFFFFFFF;      // ultima textura a la que se le aplico filtro
+static bool aFilterLinear = false;
+
+static GLVertex* gPrim;                      // primitiva en construccion (entre GfxBegin y GfxEnd)
+static int gPrimCount;
+
+static const bool gNoPremul = getenv("PVZ_NOPREMUL") != NULL; // diagnostico A/B
+static inline bool GfxWantPremul() { return !gNoPremul && gWantSrc == GL_SRC_ALPHA && (gWantDst == GL_ONE_MINUS_SRC_ALPHA || gWantDst == GL_ONE); }
+static inline GfxState GfxCurrentState()
+{
+	if (GfxWantPremul())
+	{
+		GfxState aState = { gWantUseTex ? gWantTex : 0, gWantUseTex, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, gLinearFilter, 1 };
+		return aState;
+	}
+	GfxState aState = { gWantUseTex ? gWantTex : 0, gWantUseTex, gWantSrc, gWantDst, gLinearFilter, 0 };
+	return aState;
+}
+
+static void GfxApplyState(const GfxState& theState)
+{
+	if (theState.mUseTex != gAppliedUseTex) { glesUniform1i(gUfUseTexture, theState.mUseTex); gAppliedUseTex = theState.mUseTex; }
+	if (theState.mPremul != gAppliedPremul) { glesUniform1i(gUfPremul, theState.mPremul); gAppliedPremul = theState.mPremul; }
+	if (theState.mSrc != gAppliedSrc || theState.mDst != gAppliedDst) { glesBlendFunc(theState.mSrc, theState.mDst); gAppliedSrc = theState.mSrc; gAppliedDst = theState.mDst; }
+	if (theState.mUseTex)
+	{
+		if (theState.mTex != gAppliedTex) { glesBindTexture(GL_TEXTURE_2D, theState.mTex); gAppliedTex = theState.mTex; }
+		if (theState.mTex != aFilterTex || theState.mLinear != aFilterLinear)
+		{
+			GLint aFilter = theState.mLinear ? GL_LINEAR : GL_NEAREST;
+			glesTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, aFilter);
+			glesTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, aFilter);
+			aFilterTex = theState.mTex; aFilterLinear = theState.mLinear;
+		}
+	}
+}
+
+static void GfxDrawRaw(GLenum theMode, const GLVertex* theVerts, int theCount)
+{
+	glesBindBuffer(GL_ARRAY_BUFFER, gVbo);
+	glesBufferData(GL_ARRAY_BUFFER, sizeof(GLVertex) * theCount, theVerts, GL_DYNAMIC_DRAW);
+	glesDrawArrays(theMode, 0, theCount);
+	gDrawCount++;
+}
+
+static void GfxFlushBatch()
+{
+	if (gNumVertices == 0) return;
+	GfxApplyState(gBatchState);
+	GfxDrawRaw(GL_TRIANGLES, gVertices, gNumVertices);
+	gNumVertices = 0;
+}
+
+// Para subir/borrar texturas: vaciar el lote y enlazar de verdad
+static void GfxRawBindTexture(GLuint theTex)
+{
+	GfxFlushBatch();
+	glesBindTexture(GL_TEXTURE_2D, theTex);
+	gAppliedTex = theTex;
+	aFilterTex = 0xFFFFFFFF; // la subida fija el filtro de esta textura por su cuenta
+}
+
+static inline void BatchBindTexture(GLuint theTex) { gWantTex = theTex; }
+static inline void BatchUseTexture(int theUse) { gWantUseTex = theUse; }
+static inline void BatchBlendFunc(GLenum theSrc, GLenum theDst) { gWantSrc = theSrc; gWantDst = theDst; }
 
 static void GfxBegin(GLenum vertexMode)
 {
 	if (gVertexMode != (GLenum)-1) return;
 	gVertexMode = vertexMode;
+	gPrimCount = 0;
 }
 
 static void GfxEnd()
 {
 	if (gVertexMode == (GLenum)-1) return;
-
-	glBindVertexArray(gVao);
-	glBindBuffer(GL_ARRAY_BUFFER, gVbo);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(GLVertex) * gNumVertices, gVertices, GL_DYNAMIC_DRAW);
-
-	glDrawArrays(gVertexMode, 0, gNumVertices);
-
+	GLenum aMode = gVertexMode;
 	gVertexMode = (GLenum)-1;
-	gNumVertices = 0;
+	int n = gPrimCount;
+	gPrimCount = 0;
+
+	int aTris;
+	if (aMode == GL_TRIANGLES) aTris = n / 3;
+	else if (aMode == GL_TRIANGLE_STRIP || aMode == GL_TRIANGLE_FAN) aTris = n >= 3 ? n - 2 : 0;
+	else aTris = -1; // lineas/puntos: se dibujan directo
+
+	GfxState aState = GfxCurrentState();
+	// flag aditivo por vertice (position.z): solo cuenta con blend premultiplicado
+	float aAddFlag = (aState.mPremul && gWantDst == GL_ONE) ? 1.0f : 0.0f;
+	for (int i = 0; i < n; i++) gPrim[i].sz = aAddFlag;
+	if (aTris < 0 || aTris * 3 > MAX_VERTICES)
+	{
+		GfxFlushBatch();
+		GfxApplyState(aState);
+		if (n > 0) GfxDrawRaw(aMode, gPrim, n);
+		return;
+	}
+	if (aTris == 0) return;
+
+	if (gNumVertices > 0 && (!(aState == gBatchState) || gNumVertices + aTris * 3 > MAX_VERTICES))
+		GfxFlushBatch();
+	gBatchState = aState;
+
+	GLVertex* aOut = gVertices + gNumVertices;
+	if (aMode == GL_TRIANGLES)
+		memcpy(aOut, gPrim, sizeof(GLVertex) * aTris * 3);
+	else if (aMode == GL_TRIANGLE_STRIP)
+		for (int i = 0; i < aTris; i++) { *aOut++ = gPrim[i]; *aOut++ = gPrim[i + 1]; *aOut++ = gPrim[i + 2]; }
+	else
+		for (int i = 0; i < aTris; i++) { *aOut++ = gPrim[0]; *aOut++ = gPrim[i + 1]; *aOut++ = gPrim[i + 2]; }
+	gNumVertices += aTris * 3;
+	static const bool aNoBatch = getenv("PVZ_NOBATCH") != NULL; // diagnostico A/B
+	if (aNoBatch) GfxFlushBatch();
 }
 
 static void GfxAddVertices(const GLVertex *arr, int arrCount)
 {
 	if (gVertexMode == (GLenum)-1) return;
 
-	if (gNumVertices + arrCount >= MAX_VERTICES)
+	if (gPrimCount + arrCount > MAX_VERTICES)
 	{
 		GLenum oldMode = gVertexMode;
 		GfxEnd();
 		GfxBegin(oldMode);
 	}
-	
-	for (int i=gNumVertices; i<gNumVertices + arrCount; i++)
-	{
-		gVertices[i] = arr[i];
-	}
-	gNumVertices += arrCount;
+	memcpy(gPrim + gPrimCount, arr, sizeof(GLVertex) * std::min(arrCount, MAX_VERTICES));
+	gPrimCount += std::min(arrCount, MAX_VERTICES);
 }
 
 static void GfxAddVertices(VertexList &arr)
 {
 	if (gVertexMode == (GLenum)-1) return;
 
-	if (gNumVertices + arr.size() >= MAX_VERTICES)
+	if (gPrimCount + (int)arr.size() > MAX_VERTICES)
 	{
 		GLenum oldMode = gVertexMode;
 		GfxEnd();
 		GfxBegin(oldMode);
 	}
 
-	for (int i=gNumVertices; i<gNumVertices + arr.size(); i++)
-	{
-		gVertices[i] = arr[i];
-	}
-	gNumVertices += arr.size();
+	for (int i = 0; i < (int)arr.size() && gPrimCount < MAX_VERTICES; i++)
+		gPrim[gPrimCount++] = arr[i];
 }
 
 static void GfxAddVertices(const TriVertex arr[][3], int arrCount, unsigned int theColor, float tx, float ty, float aMaxTotalU, float aMaxTotalV)
 {
 	if (gVertexMode == (GLenum)-1) return;
 
-	if (gNumVertices + arrCount*3 >= MAX_VERTICES)
-	{
-		GLenum oldMode = gVertexMode;
-		GfxEnd();
-		GfxBegin(oldMode);
-	}
-
 	for (int aTriangleNum=0; aTriangleNum < arrCount; aTriangleNum++)
 	{
+		if (gPrimCount + 3 > MAX_VERTICES)
+		{
+			GLenum oldMode = gVertexMode;
+			GfxEnd();
+			GfxBegin(oldMode);
+		}
+
 		TriVertex* aTriVerts = (TriVertex*) arr[aTriangleNum];
 
 		for (int i = 0; i < 3; i++)
 		{
-			gVertices[gNumVertices+i].sx = aTriVerts[i].x + tx;
-			gVertices[gNumVertices+i].sy = aTriVerts[i].y + ty;
-			gVertices[gNumVertices+i].color = GetColorFromTriVertex(aTriVerts[i], theColor);
-			gVertices[gNumVertices+i].tu = aTriVerts[i].u * aMaxTotalU;
-			gVertices[gNumVertices+i].tv = aTriVerts[i].v * aMaxTotalV;
+			GLVertex& v = gPrim[gPrimCount+i];
+			v.sx = aTriVerts[i].x + tx;
+			v.sy = aTriVerts[i].y + ty;
+			v.sz = 0;
+			v.color = GetColorFromTriVertex(aTriVerts[i], theColor);
+			v.tu = aTriVerts[i].u * aMaxTotalU;
+			v.tv = aTriVerts[i].v * aMaxTotalV;
 		}
 
-		gNumVertices += 3;
+		gPrimCount += 3;
 	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
 static const char *SHADER_CODE =
-"\n precision mediump float;"
-"\n "
-"\n uniform mat4 view;"
-"\n uniform mat4 projection;"
-"\n uniform sampler2D TextureSamp;"
-"\n uniform int UseTexture;"
-"\n "
-"\n v2f vec4 v_color;"
-"\n v2f vec2 v_uv;"
-"\n "
-"\n #ifdef VERTEX"
-"\n "
-"\n     in vec3 position;"
-"\n     in vec4 color;"
-"\n     in vec2 uv;"
-"\n "
-"\n     void main()"
-"\n     {"
-"\n         v_color = color;"
-"\n         v_uv = uv;"
-"\n "
-"\n         gl_Position = projection * view * vec4( position, 1. );"
-"\n     }"
-"\n "
-"\n #endif"
-"\n #ifdef FRAGMENT"
-"\n "
-"\n     out vec4 color;"
-"\n "
-"\n     void main() "
-"\n     {"
-"\n         if (UseTexture == 1)"
-"\n             color = texture2D(TextureSamp, v_uv) * v_color;"
-"\n         else"
-"\n             color = v_color;"
-"\n     }"
-"\n "
-"\n #endif";
+"V2F vec4 v_color;\n"
+"V2F vec2 v_uv;\n"
+"V2F float v_add;\n"
+"\n"
+"#ifdef VERTEX\n"
+"uniform mat4 view;\n"
+"uniform mat4 projection;\n"
+"VERT_IN vec3 position;\n"
+"VERT_IN vec4 color;\n"
+"VERT_IN vec2 uv;\n"
+"void main()\n"
+"{\n"
+"    v_color = color;\n"
+"    v_uv = uv;\n"
+"    v_add = position.z;\n"
+"    gl_Position = projection * view * vec4( position.xy, 0., 1. );\n"
+"}\n"
+"#endif\n"
+"\n"
+"#ifdef FRAGMENT\n"
+"uniform sampler2D TextureSamp;\n"
+"uniform int UseTexture;\n"
+"uniform int Premul;\n"
+"void main() \n"
+"{\n"
+"    vec4 c;\n"
+"    if (UseTexture == 1)\n"
+"        c = TEX2D(TextureSamp, v_uv) * v_color;\n"
+"    else\n"
+"        c = v_color;\n"
+"    if (Premul == 1)\n"
+"        c = vec4(c.rgb * c.a, c.a * (1.0 - v_add));\n"
+"    FRAG_OUT = c;\n"
+"}\n"
+"#endif";
 
-static GLuint shaderCompile(const char *shaderStr, uint32_t shaderStrLen, GLenum shaderType)
+static GLuint shaderCompile(const char *src, uint32_t srcLen, GLenum type)
 {
-	const GLchar *shaderDefine = (shaderType == GL_VERTEX_SHADER)
-		? "\n#version 150\n#define VERTEX  \n#define v2f out\n"
-		: "\n#version 150\n#define FRAGMENT\n#define v2f in\n";
+	// GLSL ES 1.00 for native ES contexts; GLSL 1.20 for desktop GL fallback.
+	const char *versionLine = gDesktopGLFallback
+		? "#version 120\n"
+		: "#version 100\nprecision highp float;\n"; // R36S: con mediump (fp16) los uv daban lineas en la diagonal de los quads
 
-	const GLchar *shaderStrings[2] = {shaderDefine, shaderStr};
-	GLint shaderStringLengths[2] = {(GLint)strlen(shaderDefine), (GLint)shaderStrLen};
+	const char *macros = (type == GL_VERTEX_SHADER)
+		? GLSL_VERT_MACROS "#define VERTEX\n"
+		: GLSL_FRAG_MACROS "#define FRAGMENT\n";
 
-	GLuint shader = glCreateShader(shaderType);
-	glShaderSource(shader, 2, shaderStrings, shaderStringLengths);
-	glCompileShader(shader);
+	const GLchar *strings[3]  = { versionLine, macros, src };
+	GLint         lengths[3]  = { (GLint)strlen(versionLine), (GLint)strlen(macros), (GLint)srcLen };
 
-	GLint isCompiled;
-	glGetShaderiv(shader, GL_COMPILE_STATUS, &isCompiled);
-	if (!isCompiled)
-	{
-		GLint maxLength;
-		glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &maxLength);
-		char *log = (char*)malloc(maxLength);
-		glGetShaderInfoLog(shader, maxLength, &maxLength, log);
-
-		printf("Error in shader: %s\n%s\n%s\n", log, shaderStrings[0], shaderStrings[1]);
-		fflush(stdout);
+	GLuint shader = glesCreateShader(type);
+	if (shader == 0) {
+		fprintf(stderr, "=== MY_CODE_ERROR [%s] glesCreateShader returned 0 ===\n", (type == GL_VERTEX_SHADER) ? "VERTEX" : "FRAGMENT");
+		fflush(stderr);
 		exit(1);
 	}
+
+	glesShaderSource(shader, 3, strings, lengths);
+	glesCompileShader(shader);
+
+	GLint ok;
+	glesGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+	if (!ok)
+	{
+		GLint logLen;
+		glesGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLen);
+		char *log = (char*)malloc(logLen + 1);
+		if (log)
+		{
+			glesGetShaderInfoLog(shader, logLen, &logLen, log);
+			log[logLen] = '\0';
+			fprintf(stderr, "Shader error: %s\n%s%s%s", log, strings[0], strings[1], strings[2]);
+			fflush(stderr);
+			free(log);
+		}
+		glesDeleteShader(shader);
+		exit(1);
+	}
+
+	const char* shaderTypeStr = (type == GL_VERTEX_SHADER) ? "VERTEX" : "FRAGMENT";
+	fprintf(stderr, "=== MY_CODE_SUCCESS [%s] compiled OK, shader=%u ===\n", shaderTypeStr, shader);
+	fflush(stderr);
 
 	return shader;
 }
@@ -198,17 +459,53 @@ static GLuint shaderLoad(const char *shaderContents)
     GLuint vert = shaderCompile(shaderContents, strlen(shaderContents), GL_VERTEX_SHADER);
     GLuint frag = shaderCompile(shaderContents, strlen(shaderContents), GL_FRAGMENT_SHADER);
 
-    GLuint ref = glCreateProgram();
-    glAttachShader(ref, vert);
-    glAttachShader(ref, frag);
+    printf("  shaderLoad: vert=%u, frag=%u\n", vert, frag);
+    fflush(stdout);
+
+    GLuint ref = glesCreateProgram();
+    if (ref == 0) {
+        fprintf(stderr, "=== MY_CODE_ERROR [PROGRAM] glesCreateProgram returned 0 ===\n");
+        fflush(stderr);
+        exit(1);
+    }
+
+    glesAttachShader(ref, vert);
+    glesAttachShader(ref, frag);
 
     const char *attribs[] = {"position", "color", "uv"};
     for (int i=0; i<3; i++)
-        glBindAttribLocation(ref, i, attribs[i]);
+        glesBindAttribLocation(ref, i, attribs[i]);
 
-    glLinkProgram(ref);
-    glDetachShader(ref, vert);
-    glDetachShader(ref, frag);
+    glesLinkProgram(ref);
+
+    // Check link status
+    GLint isLinked;
+    glesGetProgramiv(ref, GL_LINK_STATUS, &isLinked);
+    if (!isLinked)
+    {
+        GLint maxLength;
+        glesGetProgramiv(ref, GL_INFO_LOG_LENGTH, &maxLength);
+        if (maxLength > 0)
+        {
+            char *log = (char*)malloc(maxLength + 1);
+            if (log)
+            {
+                memset(log, 0, maxLength + 1);
+                GLint actualLength;
+                glesGetProgramInfoLog(ref, maxLength, &actualLength, log);
+                fprintf(stderr, "=== MY_CODE_ERROR [LINK] log: '%s' ===\n", log);
+                fflush(stderr);
+                free(log);
+            }
+        }
+        exit(1);
+    }
+
+    printf("  shaderLoad: program=%u linked successfully\n", ref);
+    fflush(stdout);
+
+    glesDetachShader(ref, vert);
+    glesDetachShader(ref, frag);
 
     return ref;
 }
@@ -217,7 +514,7 @@ static GLuint shaderLoad(const char *shaderContents)
 ///////////////////////////////////////////////////////////////////////////////
 static void CopyImageToTexture8888(MemoryImage *theImage, int offx, int offy, int theWidth, int theHeight, int theDestPitch, int theDestHeight, bool rightPad, bool bottomPad, bool create)
 {
-	uint32_t *aDest = new uint32_t[theDestPitch * theDestHeight];
+	uint32_t *aDest = new uint32_t[theDestPitch * theDestHeight](); // relleno en 0 (transparente)
 
 	if (theImage->mColorTable == NULL)
 	{
@@ -229,7 +526,10 @@ static void CopyImageToTexture8888(MemoryImage *theImage, int offx, int offy, in
 			uint32_t *src = srcRow;
 			uint32_t *dst = dstRow;
 			for(int x=0; x<theWidth; x++)
-				*dst++ = *src++;
+			{
+				uint32_t aPixel = *src++;
+				*dst++ = (aPixel & 0xFF00FF00) | ((aPixel >> 16) & 0xFF) | ((aPixel & 0xFF) << 16);
+			}
 
 			if (rightPad)
 				*dst = *(dst-1);
@@ -249,7 +549,10 @@ static void CopyImageToTexture8888(MemoryImage *theImage, int offx, int offy, in
 			uint8_t *src = srcRow;
 			uint32_t *dst = dstRow;
 			for(int x=0; x<theWidth; x++)
-				*dst++ = palette[*src++];
+			{
+				uint32_t aPixel = palette[*src++];
+				*dst++ = (aPixel & 0xFF00FF00) | ((aPixel >> 16) & 0xFF) | ((aPixel & 0xFF) << 16);
+			}
 
 			if (rightPad)
 				*dst = *(dst-1);
@@ -262,20 +565,20 @@ static void CopyImageToTexture8888(MemoryImage *theImage, int offx, int offy, in
 	if (bottomPad)
 	{
 		uint32_t *dstrow = aDest + (theDestPitch*theHeight);
-		memcpy(dstrow, dstrow-(theDestPitch*4), (theDestPitch*4));
+		memcpy(dstrow, dstrow-theDestPitch, theDestPitch*sizeof(*dstrow)); // repetir la ultima fila (filtrado lineal)
 	}
 
 	if (create)
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, theDestPitch, theDestHeight, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, aDest);
+		glesTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, theDestPitch, theDestHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, aDest);
 	else
-		glTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, aDest);
+		glesTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_RGBA, GL_UNSIGNED_BYTE, aDest);
 
 	delete[] aDest;
 }
 
 static void CopyImageToTexture4444(MemoryImage *theImage, int offx, int offy, int theWidth, int theHeight, int theDestPitch, int theDestHeight, bool rightPad, bool bottomPad, bool create)
 {
-	uint16_t *aDest = new uint16_t[theDestPitch * theDestHeight];
+	uint16_t *aDest = new uint16_t[theDestPitch * theDestHeight](); // relleno en 0 (transparente)
 
 	if (theImage->mColorTable == NULL)
 	{
@@ -289,7 +592,7 @@ static void CopyImageToTexture4444(MemoryImage *theImage, int offx, int offy, in
 			for(int x=0; x<theWidth; x++)
 			{
 				uint32_t aPixel = *src++;
-				*dst++ = ((aPixel>>16)&0xF000) | ((aPixel>>12)&0x0F00) | ((aPixel>>8)&0x00F0) | ((aPixel>>4)&0x000F);
+				*dst++ = ((aPixel>>8)&0xF000) | ((aPixel>>4)&0x0F00) | (aPixel&0x00F0) | ((aPixel>>28)&0x000F);
 			}
 
 			if (rightPad)
@@ -312,7 +615,7 @@ static void CopyImageToTexture4444(MemoryImage *theImage, int offx, int offy, in
 			for(int x=0; x<theWidth; x++)
 			{
 				uint32_t aPixel = palette[*src++];
-				*dst++ = ((aPixel>>16)&0xF000) | ((aPixel>>12)&0x0F00) | ((aPixel>>8)&0x00F0) | ((aPixel>>4)&0x000F);
+				*dst++ = ((aPixel>>8)&0xF000) | ((aPixel>>4)&0x0F00) | (aPixel&0x00F0) | ((aPixel>>28)&0x000F);
 			}
 
 			if (rightPad)
@@ -326,20 +629,20 @@ static void CopyImageToTexture4444(MemoryImage *theImage, int offx, int offy, in
 	if (bottomPad)
 	{
 		uint16_t *dstrow = aDest + (theDestPitch*theHeight);
-		memcpy(dstrow, dstrow-(theDestPitch*2), (theDestPitch*2));
+		memcpy(dstrow, dstrow-theDestPitch, theDestPitch*sizeof(*dstrow)); // repetir la ultima fila (filtrado lineal)
 	}
 
 	if (create)
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, theDestPitch, theDestHeight, 0, GL_BGRA, GL_UNSIGNED_SHORT_4_4_4_4_REV, aDest);
+		glesTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, theDestPitch, theDestHeight, 0, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, aDest);
 	else
-		glTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_BGRA, GL_UNSIGNED_SHORT_4_4_4_4_REV, aDest);
+		glesTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, aDest);
 
 	delete[] aDest;
 }
 
 static void CopyImageToTexture565(MemoryImage *theImage, int offx, int offy, int theWidth, int theHeight, int theDestPitch, int theDestHeight, bool rightPad, bool bottomPad, bool create)
 {
-	uint16_t *aDest = new uint16_t[theDestPitch * theDestHeight];
+	uint16_t *aDest = new uint16_t[theDestPitch * theDestHeight](); // relleno en 0 (transparente)
 
 	if (theImage->mColorTable == NULL)
 	{
@@ -390,13 +693,13 @@ static void CopyImageToTexture565(MemoryImage *theImage, int offx, int offy, int
 	if (bottomPad)
 	{
 		uint16_t *dstrow = aDest + (theDestPitch*theHeight);
-		memcpy(dstrow, dstrow-(theDestPitch*2), (theDestPitch*2));
+		memcpy(dstrow, dstrow-theDestPitch, theDestPitch*sizeof(*dstrow)); // repetir la ultima fila (filtrado lineal)
 	}
 
 	if (create)
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, theDestPitch, theDestHeight, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, aDest);
+		glesTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, theDestPitch, theDestHeight, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, aDest);
 	else
-		glTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, aDest);
+		glesTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, aDest);
 
 	delete[] aDest;
 }
@@ -406,7 +709,7 @@ static void CopyImageToTexturePalette8(MemoryImage *theImage, int offx, int offy
 	printf("PALETTE %d %d - %d %d - %d %d\n", offx, offy, theWidth, theHeight, theDestPitch, theDestHeight);
 	fflush(stdout);
 
-	uint32_t *aDest = new uint32_t[theDestPitch * theDestHeight];
+	uint32_t *aDest = new uint32_t[theDestPitch * theDestHeight](); // relleno en 0 (transparente)
 
 	uint8_t *srcRow = (uint8_t*)theImage->mColorIndices + offy * theImage->GetWidth() + offx;
 	uint32_t *dstRow = aDest;
@@ -432,32 +735,53 @@ static void CopyImageToTexturePalette8(MemoryImage *theImage, int offx, int offy
 	if (bottomPad)
 	{
 		uint32_t *dstrow = aDest + (theDestPitch*theHeight);
-		memcpy(dstrow, dstrow-(theDestPitch*4), (theDestPitch*4));
+		memcpy(dstrow, dstrow-theDestPitch, theDestPitch*sizeof(*dstrow)); // repetir la ultima fila (filtrado lineal)
 	}
 
 	if (create)
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, theDestPitch, theDestHeight, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, aDest);
+		glesTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, theDestPitch, theDestHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, aDest);
 	else
-		glTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, aDest);
+		glesTexSubImage2D(GL_TEXTURE_2D, 0, offx, offy, theDestPitch, theDestHeight, GL_RGBA, GL_UNSIGNED_BYTE, aDest);
 
 	delete[] aDest;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 ///////////////////////////////////////////////////////////////////////////////
+GLuint gDbgLastTex = 0;
 static void CopyImageToTexture(MemoryImage *theImage, int offx, int offy, int texWidth, int texHeight, PixelFormat theFormat, bool create)
 {
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (gLinearFilter) ? GL_LINEAR : GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (gLinearFilter) ? GL_LINEAR : GL_NEAREST);
+	glesTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (gLinearFilter) ? GL_LINEAR : GL_NEAREST);
+	glesTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (gLinearFilter) ? GL_LINEAR : GL_NEAREST);
 
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glesTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glesTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 	int aWidth = std::min(texWidth,(theImage->GetWidth()-offx));
 	int aHeight = std::min(texHeight,(theImage->GetHeight()-offy));
 
 	bool rightPad = aWidth<texWidth;
 	bool bottomPad = aHeight<texHeight;
+
+	if (getenv("PVZ_GLDEBUG"))
+	{
+		static int aUploadLog = 0;
+		if (aUploadLog < 40)
+		{
+			aUploadLog++;
+			uint32_t aMid = 0, aNonZero = 0;
+			uint32_t* aBits = theImage->mColorTable ? NULL : (uint32_t*)theImage->GetBits();
+			if (aBits)
+			{
+				aMid = aBits[(theImage->GetHeight()/2) * theImage->GetWidth() + theImage->GetWidth()/2];
+				for (int k = 0; k < theImage->GetWidth() * theImage->GetHeight(); k++) if (aBits[k]) aNonZero++;
+			}
+			GLint aBound = 0; glesGetIntegerv(GL_TEXTURE_BINDING_2D, &aBound);
+			SDL_Log("MY_CODE_TEXUP: img=%p %dx%d fmt=%d tex=%dx%d off=%d,%d create=%d bound=%d palette=%d mid=0x%08X nonzero=%u ctx=%p err=0x%X",
+				theImage, theImage->GetWidth(), theImage->GetHeight(), (int)theFormat, texWidth, texHeight, offx, offy, create, aBound,
+				theImage->mColorTable != NULL, aMid, aNonZero, SDL_GL_GetCurrentContext(), glesGetError());
+		}
+	}
 
 	if(aWidth>0 && aHeight>0)
 	{
@@ -469,6 +793,7 @@ static void CopyImageToTexture(MemoryImage *theImage, int offx, int offy, int te
 			case PixelFormat_Palette8:	CopyImageToTexturePalette8(theImage, offx, offy, aWidth, aHeight, texWidth, texHeight, rightPad, bottomPad, create); break;
 			case PixelFormat_Unknown: break;
 		}
+		if (getenv("PVZ_GLDEBUG")) { static int aE=0; GLenum aErr=glesGetError(); if (aErr || aE<5) { aE++; SDL_Log("MY_CODE_TEXUP: post-upload err=0x%X fmt=%d %dx%d", aErr, (int)theFormat, texWidth, texHeight);} }
 	}
 }
 
@@ -511,7 +836,12 @@ static void GetBestTextureDimensions(int &theWidth, int &theHeight, bool isEdge,
 	if (!haveInited)
 	{
 		haveInited = true;
-		aGoodTextureSize = new int[MAX_TEXTURE_SIZE];
+		// Cap MAX_TEXTURE_SIZE to prevent bad allocations
+		int safeMaxTextureSize = MAX_TEXTURE_SIZE;
+		if (safeMaxTextureSize < 64) safeMaxTextureSize = 64;
+		if (safeMaxTextureSize > 8192) safeMaxTextureSize = 8192;
+		aGoodTextureSize = new int[safeMaxTextureSize];
+		MAX_TEXTURE_SIZE = safeMaxTextureSize; // Update global to match
 
 		int i;
 		int aPow2 = 1;
@@ -554,6 +884,16 @@ static void GetBestTextureDimensions(int &theWidth, int &theHeight, bool isEdge,
 		}
 	}
 
+	else
+	{
+		// NPOT: tamano exacto + 2 (una columna/fila que repite el borde y otra transparente), asi lo que
+		// se muestree fuera de la imagen da transparente como con el relleno de las potencias de 2.
+		// Ancho multiplo de 4: con formatos de 16 bits (565/4444) y ancho impar las filas no quedan alineadas
+		// a 4 bytes (GL_UNPACK_ALIGNMENT) y la textura se sube corrida (lineas diagonales).
+		aWidth = std::min((aWidth + 2 + 3) & ~3, gMaxTextureWidth);
+		aHeight = std::min(aHeight + 2, gMaxTextureHeight);
+	}
+
 	if (aWidth < gMinTextureWidth)
 		aWidth = gMinTextureWidth;
 
@@ -593,10 +933,15 @@ TextureData::~TextureData()
 ///////////////////////////////////////////////////////////////////////////////
 void TextureData::ReleaseTextures()
 {
+	if (!mTextures.empty())
+		GfxFlushBatch(); // el lote pendiente puede usar estas texturas
 	for(int i=0; i<(int)mTextures.size(); i++)
 	{
 		GLuint* aSurface = &mTextures[i].mTexture;
-		glDeleteTextures(1, aSurface);
+		if (*aSurface == gAppliedTex) gAppliedTex = 0xFFFFFFFF;
+		if (*aSurface == aFilterTex) aFilterTex = 0xFFFFFFFF;
+		if (*aSurface == gWantTex) gWantTex = 0;
+		glesDeleteTextures(1, aSurface);
 	}
 
 	mTextures.clear();
@@ -623,7 +968,10 @@ void TextureData::CreateTextureDimensions(MemoryImage *theImage)
 	// Calculate inner piece sizes
 	mTexPieceWidth = aWidth;
 	mTexPieceHeight = aHeight;
-	bool usePow2 = true; //gTextureSizeMustBePow2 || mPixelFormat==PixelFormat_Palette8;
+	// R36S: GLES2 en Mali acepta texturas NPOT (CLAMP_TO_EDGE, sin mipmaps). Con potencias de 2 las imagenes
+	// se partian en muchas piezas (una fuente de 2636 px -> 42 piezas de 64) y cada pieza es un draw call.
+	static const bool aForcePow2 = getenv("PVZ_POW2") != NULL; // diagnostico A/B
+	bool usePow2 = aForcePow2; //gTextureSizeMustBePow2 || mPixelFormat==PixelFormat_Palette8;
 	GetBestTextureDimensions(mTexPieceWidth, mTexPieceHeight, false, usePow2, mImageFlags);
 
 	// Calculate right boundary piece sizes
@@ -690,6 +1038,7 @@ void TextureData::CreateTextureDimensions(MemoryImage *theImage)
 ///////////////////////////////////////////////////////////////////////////////
 void TextureData::CreateTextures(MemoryImage *theImage)
 {
+	Uint32 aProfStart = gGLProfile ? SDL_GetTicks() : 0;
 	theImage->DeleteSWBuffers(); // don't need these buffers for 3d drawing
 
 	// Choose appropriate pixel format
@@ -760,10 +1109,11 @@ void TextureData::CreateTextures(MemoryImage *theImage)
 			TextureDataPiece &aPiece = mTextures[i];
 			if (createTextures)
 			{
-				glGenTextures(1, &aPiece.mTexture);
+				glesGenTextures(1, &aPiece.mTexture);
 				mTexMemSize += aPiece.mWidth*aPiece.mHeight*aFormatSize;
 			}
-			glBindTexture(GL_TEXTURE_2D, aPiece.mTexture);
+			GfxRawBindTexture(aPiece.mTexture);
+			if (theImage->mWidth >= 400) gDbgLastTex = aPiece.mTexture;
 
 			CopyImageToTexture(theImage,x,y,aPiece.mWidth,aPiece.mHeight,aFormat, createTextures);
 		}
@@ -773,6 +1123,12 @@ void TextureData::CreateTextures(MemoryImage *theImage)
 	mHeight = theImage->mHeight;
 	mBitsChangedCount = theImage->mBitsChangedCount;
 	mPixelFormat = aFormat;
+	if (gGLProfile)
+	{
+		Uint32 aMs = SDL_GetTicks() - aProfStart;
+		if (aMs >= 5)
+			SDL_Log("MY_CODE_PROF: texture %dx%d fmt=%d %u ms (%s)", mWidth, mHeight, (int)aFormat, aMs, theImage->mFilePath.c_str());
+	}
 }
 	
 ///////////////////////////////////////////////////////////////////////////////
@@ -849,15 +1205,7 @@ GLuint& TextureData::GetTextureF(float x, float y, float &width, float &height, 
 ///////////////////////////////////////////////////////////////////////////////
 static void SetLinearFilter(bool linear)
 {
-	if (gLinearFilter != linear)
-	{
-		int aFilter = (linear) ? GL_LINEAR : GL_NEAREST;
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, aFilter);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, aFilter);
-
-		gLinearFilter = linear;
-	}
+	gLinearFilter = linear; // se aplica en GfxApplyState() al emitir el lote
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -881,9 +1229,13 @@ void TextureData::Blt(float theX, float theY, const Rect& theSrcRect, const Colo
 	if ((srcLeft >= srcRight) || (srcTop >= srcBottom))
 		return;
 
-	glEnable(GL_TEXTURE_2D);
-	glActiveTexture(GL_TEXTURE0);
-	glUniform1i(gUfUseTexture, 1);
+	glesActiveTexture(GL_TEXTURE0);
+	BatchUseTexture(1);
+
+	if (gGLVerbose && gFrameCount % 60 == 1) {
+		printf("  Blt: X=%.1f Y=%.1f, Rect=(%d,%d,%d,%d), Color=0x%08x\n", theX, theY, theSrcRect.mX, theSrcRect.mY, theSrcRect.mWidth, theSrcRect.mHeight, aColor);
+		fflush(stdout);
+	}
 
 	while(srcY < srcBottom)
 	{
@@ -905,7 +1257,12 @@ void TextureData::Blt(float theX, float theY, const Rect& theSrcRect, const Colo
 				{ {x+aWidth}, {y+aHeight}, {0},{aColor},{u2},{v2} }
 			};
 
-			glBindTexture(GL_TEXTURE_2D, aTexture);
+			if (gGLVerbose && gFrameCount % 60 == 1) {
+				printf("  Blt tile: x=%.1f y=%.1f w=%d h=%d uv=(%.2f,%.2f)-(%.2f,%.2f) tex=%u\n", x, y, aWidth, aHeight, u1, v1, u2, v2, aTexture);
+				fflush(stdout);
+			}
+
+			BatchBindTexture(aTexture);
 
 			GfxBegin(GL_TRIANGLE_STRIP);
 			GfxAddVertices(aVertex, 4);
@@ -1075,9 +1432,8 @@ void TextureData::BltTransformed(const SexyMatrix3 &theTrans, const Rect& theSrc
 	if ((srcLeft >= srcRight) || (srcTop >= srcBottom))
 		return;
 
-	glEnable(GL_TEXTURE_2D);
-	glActiveTexture(GL_TEXTURE0);
-	glUniform1i(gUfUseTexture, 1);
+	glesActiveTexture(GL_TEXTURE0);
+	BatchUseTexture(1);
 
 	while(srcY < srcBottom)
 	{
@@ -1127,7 +1483,7 @@ void TextureData::BltTransformed(const SexyMatrix3 &theTrans, const Rect& theSrc
 				{ {tp[3].x},{tp[3].y},{0},{aColor},{u2},{v2} }
 			};
 
-			glBindTexture(GL_TEXTURE_2D, aTexture);
+			BatchBindTexture(aTexture);
 
 			if (!clipped)
 			{
@@ -1159,10 +1515,9 @@ void TextureData::BltTriangles(const TriVertex theVertices[][3], int theNumTrian
 {
 	if ((mMaxTotalU <= 1.0) && (mMaxTotalV <= 1.0))
 	{
-		glEnable(GL_TEXTURE_2D);
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, mTextures[0].mTexture);
-		glUniform1i(gUfUseTexture, 1);
+		glesActiveTexture(GL_TEXTURE0);
+		BatchBindTexture(mTextures[0].mTexture);
+		BatchUseTexture(1);
 
 		GfxBegin(GL_TRIANGLES);
 		GfxAddVertices(theVertices, theNumTriangles, theColor, tx, ty, mMaxTotalU, mMaxTotalV);
@@ -1242,7 +1597,7 @@ void TextureData::BltTriangles(const TriVertex theVertices[][3], int theNumTrian
 					DoPolyTextureClip(aList);
 					if (aList.size() >= 3)
 					{
-						glBindTexture(GL_TEXTURE_2D, aPiece.mTexture);
+						BatchBindTexture(aPiece.mTexture);
 						GfxBegin(GL_TRIANGLE_FAN);
 						GfxAddVertices(aList);
 						GfxEnd();
@@ -1280,6 +1635,7 @@ GLInterface::GLInterface(SexyAppBase* theApp)
 	gVertexMode = (GLenum)-1;
 	gNumVertices = 0;
 	gVertices = new GLVertex[MAX_VERTICES];
+	gPrim = new GLVertex[MAX_VERTICES];
 	memset(gVertices, 0, sizeof(GLVertex) * MAX_VERTICES);
 }
 
@@ -1296,17 +1652,18 @@ GLInterface::~GLInterface()
 	}
 
 	delete[] gVertices;
+	delete[] gPrim;
 }
 
 void GLInterface::SetDrawMode(int theDrawMode)
 {
 	if (theDrawMode == Graphics::DRAWMODE_NORMAL)
 	{
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		BatchBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	}
 	else // Additive
 	{
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+		BatchBlendFunc(GL_SRC_ALPHA, GL_ONE);
 	}
 }
 
@@ -1348,15 +1705,19 @@ void GLInterface::UpdateViewport()
 	// Restrict to 4:3
 	// https://bumbershootsoft.wordpress.com/2018/11/29/forcing-an-aspect-ratio-in-3d-with-opengl/
 
+	// Ensure GLES2 functions are loaded (context should be current here)
+	EnsureGLES2FunctionsLoaded(this);
+	if (!gGLES2FunctionsLoaded || !glesCreateShader || !glesCreateProgram) {
+		// Not ready yet - skip viewport update
+		return;
+	}
+
 	int width, viewport_width;
 	int height, viewport_height;
 	int viewport_x = 0;
 	int viewport_y = 0;
 
 	SDL_GL_GetDrawableSize((SDL_Window*)mApp->mWindow, &width, &height);
-
-	glClear(GL_COLOR_BUFFER_BIT);
-	Flush();
 
 	viewport_width = width;
 	viewport_height = height;
@@ -1370,96 +1731,60 @@ void GLInterface::UpdateViewport()
 		viewport_height = width * 3 / 4;
 		viewport_y = (height - viewport_height) / 2;
 	}
-	glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
+	GfxFlushBatch();
+	glesViewport(viewport_x, viewport_y, viewport_width, viewport_height);
 	mPresentationRect = Rect( viewport_x, viewport_y, viewport_width, viewport_height );
+}
 
-	glClear(GL_COLOR_BUFFER_BIT);
-	Flush();
+static void EnsureGLES2FunctionsLoaded(GLInterface* glInterface)
+{
+	if (gGLES2FunctionsLoaded) return;
+
+	// Ensure context is current
+	if (glInterface && glInterface->mApp && glInterface->mApp->mWindow && glInterface->mApp->mContext) {
+		SDL_GL_MakeCurrent((SDL_Window*)glInterface->mApp->mWindow, (SDL_GLContext)glInterface->mApp->mContext);
+	}
+
+	LoadGLES2Functions();
+	gGLES2FunctionsLoaded = true;
+
+	if (!glesCreateShader || !glesCreateProgram) {
+		SDL_Log("ERROR: GLES2 function pointers still null after loading!");
+	}
 }
 
 int GLInterface::Init(bool IsWindowed)
 {
 	static bool inited = false;
+	SDL_Log("MY_CODE_INIT: GLInterface::Init called, inited=%d, IsWindowed=%d, mApp->mWindow=%p, mApp->mContext=%p, mApp->mWidth=%d, mApp->mHeight=%d", inited, IsWindowed, mApp->mWindow, mApp->mContext, mApp->mWidth, mApp->mHeight);
 	if (!inited)
 	{
 		inited = true;
 
-		glewExperimental = GL_TRUE;
-		const GLenum glewInitResult = glewInit();
+		SDL_Log("MY_CODE_INIT: First init, mWidth=%d, mHeight=%d", mWidth, mHeight);
 
-		gProgram = shaderLoad(SHADER_CODE);
-
-		gUfViewMtx = glGetUniformLocation(gProgram, "view");
-		gUfProjMtx = glGetUniformLocation(gProgram, "projection");
-		gUfTexture = glGetUniformLocation(gProgram, "TextureSamp");
-		gUfUseTexture = glGetUniformLocation(gProgram, "UseTexture");
-
-		glGenVertexArrays(1, &gVao);
-		glGenBuffers(1, &gVbo);
-
-		glBindVertexArray(gVao);
-
-		glBindBuffer(GL_ARRAY_BUFFER, gVbo);
-		glBufferData(GL_ARRAY_BUFFER, sizeof(GLVertex) * MAX_VERTICES, 0, GL_DYNAMIC_DRAW);
-
-		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), 0);
-		glEnableVertexAttribArray(0);
-
-		glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GLVertex), (void*)(sizeof(float)*3) );
-		glEnableVertexAttribArray(1);
-
-		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(sizeof(float)*3 + sizeof(uint32_t)) );
-		glEnableVertexAttribArray(2);
+		// Don't load GLES2 functions here - context may not be current yet.
+		// Will be loaded lazily in PreDraw() or GfxBegin().
+	}
+	else
+	{
+		SDL_Log("MY_CODE_INIT: Already inited, mWidth=%d, mHeight=%d", mWidth, mHeight);
 	}
 
-	int aMaxSize;
-	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &aMaxSize);
-	MAX_TEXTURE_SIZE = aMaxSize;
-
-	glClearColor(0, 0, 0, 1);
-	glClear(GL_COLOR_BUFFER_BIT);
-
-	gTextureSizeMustBePow2 = false;
-	gMinTextureWidth = 8;
-	gMinTextureHeight = 8;
-	gMaxTextureWidth = aMaxSize;
-	gMaxTextureHeight = aMaxSize;
-	gSupportedPixelFormats = PixelFormat_A8R8G8B8 | PixelFormat_A4R4G4B4 | PixelFormat_R5G6B5 | PixelFormat_Palette8;
-	gLinearFilter = false;
-
-	glUseProgram(gProgram);
-	glm::mat4 viewMtx{1.0f};
-	auto projMtx = glm::ortho<float>(0, mWidth-1, mHeight-1, 0, -10, 10);
-	glUniformMatrix4fv(gUfViewMtx, 1, GL_FALSE, glm::value_ptr(viewMtx));
-	glUniformMatrix4fv(gUfProjMtx, 1, GL_FALSE, glm::value_ptr(projMtx));
-	glUniform1i(gUfTexture, 0);
-
-	glEnable(GL_BLEND);
-	glDisable(GL_DITHER);
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_CULL_FACE);
-
-	mRGBBits = 32;
-
-	mRedBits = 8;
-	mGreenBits = 8;
-	mBlueBits = 8;
-	
-	mRedShift = 0;
-	mGreenShift = 8;
-	mBlueShift = 16;
-
-	mRedMask = (0xFFU << mRedShift);
-	mGreenMask = (0xFFU << mGreenShift);
-	mBlueMask = (0xFFU << mBlueShift);
-
+	// Initialize screen image (like the old GLInterface.cpp does)
+	SDL_Log("MY_CODE_INIT: Calling SetVideoOnlyDraw(false)");
 	SetVideoOnlyDraw(false);
+	SDL_Log("MY_CODE_INIT: SetVideoOnlyDraw returned, mScreenImage=%p", mScreenImage);
 
+	// Igual que la referencia (platform/switch): devolver 1 = exito. InitGLInterface() usa
+	// 'if (aResult)' para fijar mScreenBounds (remapeo del mouse) y llamar PostGLInterfaceInitHook().
 	return 1;
 }
 
 bool GLInterface::Redraw(Rect* theClipRect)
 {
+	if (!PreDraw())
+		return false;
 	Flush();
 	return true;
 }
@@ -1468,11 +1793,11 @@ void GLInterface::SetVideoOnlyDraw(bool videoOnly)
 {
 	if (mScreenImage) delete mScreenImage;
 	mScreenImage = new GLImage(this);
-	//mScreenImage->SetSurface(useSecondary ? mSecondarySurface : mDrawSurface);		
+	//mScreenImage->SetSurface(useSecondary ? mSecondarySurface : mDrawSurface);
 	//mScreenImage->mNoLock = mVideoOnlyDraw;
 	//mScreenImage->mVideoMemory = mVideoOnlyDraw;
-	mScreenImage->mWidth = mWidth;
-	mScreenImage->mHeight = mHeight;
+	SDL_Log("MY_CODE_SETVID: SetVideoOnlyDraw called, mWidth=%d, mHeight=%d", mWidth, mHeight);
+	mScreenImage->Create(mWidth, mHeight);
 	mScreenImage->SetImageMode(false, false);
 }
 
@@ -1484,16 +1809,183 @@ void GLInterface::SetCursorPos(int theCursorX, int theCursorY)
 
 bool GLInterface::PreDraw()
 {
+	// Inicializacion perezosa (el contexto ya es current en el hilo principal)
+	if (!gGLES2FunctionsLoaded)
+		EnsureGLES2FunctionsLoaded(this);
+	if (!gGLES2FunctionsLoaded || !glesCreateShader || !glesCreateProgram)
+		return false;
+
+	if (!gShaderInitialized)
+	{
+		gProgram = shaderLoad(SHADER_CODE);
+		gUfViewMtx = glesGetUniformLocation(gProgram, "view");
+		gUfProjMtx = glesGetUniformLocation(gProgram, "projection");
+		gUfTexture = glesGetUniformLocation(gProgram, "TextureSamp");
+		gUfUseTexture = glesGetUniformLocation(gProgram, "UseTexture");
+		gUfPremul = glesGetUniformLocation(gProgram, "Premul");
+
+		glesGenBuffers(1, &gVbo);
+		glesBindBuffer(GL_ARRAY_BUFFER, gVbo);
+		glesBufferData(GL_ARRAY_BUFFER, sizeof(GLVertex) * MAX_VERTICES, 0, GL_DYNAMIC_DRAW);
+
+		glesVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), 0);
+		glesEnableVertexAttribArray(0);
+		glesVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GLVertex), (void*)(sizeof(float)*3));
+		glesEnableVertexAttribArray(1);
+		glesVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(sizeof(float)*3 + sizeof(uint32_t)));
+		glesEnableVertexAttribArray(2);
+
+		int aMaxSize = 0;
+		glesGetIntegerv(GL_MAX_TEXTURE_SIZE, &aMaxSize);
+		if (aMaxSize <= 0 || aMaxSize > 8192)
+			aMaxSize = 1024;
+		MAX_TEXTURE_SIZE = aMaxSize;
+
+		gTextureSizeMustBePow2 = false;
+		gMinTextureWidth = 8;
+		gMinTextureHeight = 8;
+		gMaxTextureWidth = aMaxSize;
+		gMaxTextureHeight = aMaxSize;
+		// Palette8 queda fuera: su ruta de copia asume una paleta de 16 bits
+		gSupportedPixelFormats = PixelFormat_A8R8G8B8 | PixelFormat_A4R4G4B4 | PixelFormat_R5G6B5;
+		gLinearFilter = false;
+
+		// Igual que la referencia (platform/switch): ortho una sola vez + estado fijo
+		glesUseProgram(gProgram);
+		glm::mat4 aViewMtx(1.0f);
+		glm::mat4 aProjMtx = glm::ortho<float>(0, mWidth-1, mHeight-1, 0, -10, 10);
+		glesUniformMatrix4fv(gUfViewMtx, 1, GL_FALSE, glm::value_ptr(aViewMtx));
+		glesUniformMatrix4fv(gUfProjMtx, 1, GL_FALSE, glm::value_ptr(aProjMtx));
+		glesUniform1i(gUfTexture, 0);
+		glesActiveTexture(GL_TEXTURE0);
+
+		glesEnable(GL_BLEND);
+		glesDisable(GL_DITHER);
+		glesDisable(GL_DEPTH_TEST);
+		glesDisable(GL_CULL_FACE);
+
+		glesClearColor(0, 0, 0, 1);
+		glesClear(GL_COLOR_BUFFER_BIT);
+
+		gShaderInitialized = true;
+		SDL_Log("MY_CODE_GL: GLES2 inicializado, program=%u, MAX_TEXTURE_SIZE=%d, %dx%d", gProgram, MAX_TEXTURE_SIZE, mWidth, mHeight);
+	}
+
+	// Por llamada: solo estado barato (NO limpiar la pantalla: se llama en cada FillRect/DrawLine/Redraw)
 	gLinearFilter = false;
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	BatchBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	return true;
 }
 
 void GLInterface::Flush()
 {
+	static int flushCount = 0;
+	if (flushCount < 5 || flushCount % 100 == 0) {
+		SDL_Log("MY_CODE_FLUSH: Flush #%d, calling SDL_GL_SwapWindow", flushCount);
+	}
+	// Modo Gamepad: recuadro amarillo sobre el elemento seleccionado del menu
+	if (gNavHighlight && gShaderInitialized)
+	{
+		const Rect& r = gNavHighlightRect;
+		const float t = 4.0f;
+		const float aBars[4][4] = {
+			{ (float)r.mX - t, (float)r.mY - t, (float)r.mWidth + 2 * t, t },
+			{ (float)r.mX - t, (float)(r.mY + r.mHeight), (float)r.mWidth + 2 * t, t },
+			{ (float)r.mX - t, (float)r.mY, t, (float)r.mHeight },
+			{ (float)(r.mX + r.mWidth), (float)r.mY, t, (float)r.mHeight } };
+		BatchUseTexture(0);
+		BatchBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		for (int b = 0; b < 4; b++)
+		{
+			float x = aBars[b][0], y = aBars[b][1], w = aBars[b][2], h = aBars[b][3];
+			uint32_t aCol = 0xE600DCFF; // amarillo (ABGR)
+			GLVertex aQuad[4] = {
+				{ {x},{y},{0},{aCol},{0},{0} }, { {x},{y + h},{0},{aCol},{0},{0} },
+				{ {x + w},{y},{0},{aCol},{0},{0} }, { {x + w},{y + h},{0},{aCol},{0},{0} } };
+			GfxBegin(GL_TRIANGLE_STRIP);
+			GfxAddVertices(aQuad, 4);
+			GfxEnd();
+		}
+	}
+	// Cursor por software (KMSDRM no muestra cursor de hardware en la R36S). PVZ_SOFT_CURSOR=1
+	static const bool aSoftCursor = getenv("PVZ_SOFT_CURSOR") != NULL;
+	if (aSoftCursor && !gHideSoftCursor && gShaderInitialized && mApp->mWidgetManager && mApp->mMouseIn)
+	{
+		float cx = (float)mApp->mWidgetManager->mLastMouseX;
+		float cy = (float)mApp->mWidgetManager->mLastMouseY;
+		// Flecha: contorno negro y relleno blanco (coordenadas logicas del juego), agrandada x1.5
+		const float aSize = 1.5f;
+		const float aOut[][2] = { {0,0}, {0,22}, {6,17}, {10,26}, {14,24}, {10,15}, {17,15} };
+		const float aIn[][2]  = { {1.5f,3.5f}, {1.5f,18.5f}, {6.2f,14.6f}, {10.6f,23.6f}, {12.2f,22.8f}, {7.9f,13.6f}, {13.5f,13.6f} };
+		glesUseProgram(gProgram);
+		BatchUseTexture(0);
+		BatchBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		for (int pass = 0; pass < 2; pass++)
+		{
+			const float (*aPts)[2] = pass == 0 ? aOut : aIn;
+			uint32_t aCol = pass == 0 ? 0xFF000000 : 0xFFFFFFFF;
+			GLVertex aFan[7];
+			for (int k = 0; k < 7; k++)
+			{
+				aFan[k].sx = cx + aPts[k][0] * aSize; aFan[k].sy = cy + aPts[k][1] * aSize; aFan[k].sz = 0;
+				aFan[k].color = aCol; aFan[k].tu = 0; aFan[k].tv = 0;
+			}
+			// Abanico manual en triangulos: (0,1,2) (0,2,5) (0,5,6) cuerpo + (2,3,4) (2,4,5) cola
+			const int aIdx[] = { 0,1,2, 0,2,5, 0,5,6, 2,3,4, 2,4,5 };
+			GLVertex aTris[15];
+			for (int k = 0; k < 15; k++) aTris[k] = aFan[aIdx[k]];
+			GfxBegin(GL_TRIANGLES);
+			GfxAddVertices(aTris, 15);
+			GfxEnd();
+		}
+	}
+	GfxFlushBatch(); // emitir lo pendiente antes de leer/presentar el cuadro
+	// Debug: volcar el back buffer a PPM para verificar qué se dibuja (PVZ_DUMP_FRAMES=1)
+	static const Uint32 aDumpMs = getenv("PVZ_DUMP_MS") ? (Uint32)atoi(getenv("PVZ_DUMP_MS")) : 0;
+	static Uint32 aNextDump = 0; static int aDumpIdx = 0;
+	bool aTimedDump = false;
+	static const int aDumpMax = getenv("PVZ_DUMP_MAX") ? atoi(getenv("PVZ_DUMP_MAX")) : 60;
+	if (aDumpMs > 0 && aDumpIdx < aDumpMax && SDL_GetTicks() >= aNextDump) { aTimedDump = true; aNextDump = SDL_GetTicks() + aDumpMs; aDumpIdx++; }
+	static const bool aDumpFixed = getenv("PVZ_DUMP_FRAMES") != NULL;
+	if ((aDumpFixed && (flushCount == 1 || flushCount == 60 || flushCount == 300 ||
+		flushCount == 600 || flushCount == 1200 || flushCount == 2400)) ||
+		aTimedDump)
+	{
+		int aW = 0, aH = 0;
+		SDL_GL_GetDrawableSize((SDL_Window*)mApp->mWindow, &aW, &aH);
+		std::vector<unsigned char> aPix((size_t)aW * aH * 4);
+		glReadPixels(0, 0, aW, aH, GL_RGBA, GL_UNSIGNED_BYTE, aPix.data());
+		char aName[64];
+		snprintf(aName, sizeof(aName), "/tmp/pvz_frame_%06u.ppm", aTimedDump ? SDL_GetTicks() / 100 : (Uint32)flushCount);
+		FILE* aFP = fopen(aName, "wb");
+		if (aFP)
+		{
+			fprintf(aFP, "P6\n%d %d\n255\n", aW, aH);
+			for (int y = aH - 1; y >= 0; y--)
+				for (int x = 0; x < aW; x++)
+					fwrite(&aPix[((size_t)y * aW + x) * 4], 1, 3, aFP);
+			fclose(aFP);
+		}
+		SDL_Log("MY_CODE_DUMP: %s mouse=%d,%d in=%d", aName, mApp->mWidgetManager ? mApp->mWidgetManager->mLastMouseX : -1, mApp->mWidgetManager ? mApp->mWidgetManager->mLastMouseY : -1, (int)mApp->mMouseIn);
+	}
 	SDL_GL_SwapWindow((SDL_Window*)mApp->mWindow);
+	gFrameCount++;
+	int aFrameDraws = gDrawCount; (void)aFrameDraws;
+	if (gGLProfile)
+	{
+		static Uint32 aLastSwap = 0;
+		Uint32 aNowSwap = SDL_GetTicks();
+		if (aLastSwap && aNowSwap - aLastSwap >= 100)
+			SDL_Log("MY_CODE_PROF: frame %u took %u ms (%d draws)", gFrameCount, aNowSwap - aLastSwap, gDrawCount);
+		if (gFrameCount % 300 == 0)
+			SDL_Log("MY_CODE_PROF: frame %u draws=%d", gFrameCount, gDrawCount);
+		aLastSwap = aNowSwap;
+	}
+	gDrawCount = 0;
+	if (flushCount < 5 || flushCount % 100 == 0) {
+		SDL_Log("MY_CODE_FLUSH: SDL_GL_SwapWindow called, error=%s", SDL_GetError());
+	}
+	flushCount++;
 }
 
 bool GLInterface::CreateImageTexture(MemoryImage *theImage)
@@ -1542,11 +2034,12 @@ bool GLInterface::RecoverBits(MemoryImage* theImage)
 			int aWidth = std::min(theImage->mWidth-offx, aPiece->mWidth);
 			int aHeight = std::min(theImage->mHeight-offy, aPiece->mHeight);
 
-			glEnable(GL_TEXTURE_2D);
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, aPiece->mTexture);
+			glesActiveTexture(GL_TEXTURE0);
+			GfxRawBindTexture(aPiece->mTexture);
 
-			glGetTexImage(GL_TEXTURE_2D, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, theImage->GetBits());
+			// GLES2 doesn't have glGetTexImage - use framebuffer readback instead
+			// For now, skip readback as it's rarely needed (used for texture recovery)
+			// TODO: Implement with framebuffer if actually needed
 
 			/*
 			switch (aData->mPixelFormat)
@@ -1583,8 +2076,21 @@ void GLInterface::PopTransform()
 		mTransformStack.pop_back();
 }
 
+static void DbgCheckSrc(const char* theWhat, MemoryImage* theImage, const Rect& theSrc, float theX, float theY)
+{
+	static const bool aOn = getenv("PVZ_SRCDBG") != NULL;
+	if (!aOn) return;
+	if (theSrc.mX < 0 || theSrc.mY < 0 || theSrc.mX + theSrc.mWidth > theImage->mWidth || theSrc.mY + theSrc.mHeight > theImage->mHeight)
+	{
+		static int aN = 0;
+		if (aN++ < 200) SDL_Log("MY_CODE_SRCDBG: %s img=%s %dx%d src=(%d,%d,%d,%d) at %.0f,%.0f", theWhat, theImage->mFilePath.c_str(), theImage->mWidth, theImage->mHeight, theSrc.mX, theSrc.mY, theSrc.mWidth, theSrc.mHeight, theX, theY);
+	}
+}
+
 void GLInterface::Blt(Image* theImage, float theX, float theY, const Rect& theSrcRect, const Color& theColor, int theDrawMode, bool linearFilter)
 {
+	DbgCheckSrc("Blt", (MemoryImage*)theImage, theSrcRect, theX, theY);
+
 	if (!mTransformStack.empty())
 	{
 		BltClipF(theImage,theX,theY,theSrcRect,NULL,theColor,theDrawMode);
@@ -1605,6 +2111,11 @@ void GLInterface::Blt(Image* theImage, float theX, float theY, const Rect& theSr
 
 	SetLinearFilter(linearFilter);
 	aData->Blt(theX,theY,theSrcRect,theColor);
+	gBltCount++;
+	if (gGLVerbose && gFrameCount % 60 == 1) {
+		printf("  Blt: Image=%p, X=%.1f Y=%.1f, Rect=(%d,%d,%d,%d)\n", theImage, theX, theY, theSrcRect.mX, theSrcRect.mY, theSrcRect.mWidth, theSrcRect.mHeight);
+		fflush(stdout);
+	}
 }
 
 void GLInterface::BltClipF(Image* theImage, float theX, float theY, const Rect& theSrcRect, const Rect *theClipRect, const Color& theColor, int theDrawMode)
@@ -1657,6 +2168,7 @@ void GLInterface::BltRotated(Image* theImage, float theX, float theY, const Rect
 
 void GLInterface::BltTransformed(Image* theImage, const Rect* theClipRect, const Color& theColor, int theDrawMode, const Rect &theSrcRect, const SexyMatrix3 &theTransform, bool linearFilter, float theX, float theY, bool center)
 {
+	DbgCheckSrc("BltT", (MemoryImage*)theImage, theSrcRect, theTransform.m02, theTransform.m12);
 	if (!PreDraw())
 		return;
 
@@ -1726,8 +2238,7 @@ void GLInterface::DrawLine(double theStartX, double theStartY, double theEndX, d
 		y2 = theEndY;
 	}
 
-	glDisable(GL_TEXTURE_2D);
-	glUniform1i(gUfUseTexture, 0);
+	BatchUseTexture(0);
 
 	GLVertex aVertex[3] = {
 		{ {x1},{y1},{0},{theColor.ToInt()},{0},{0} },
@@ -1774,8 +2285,7 @@ void GLInterface::FillRect(const Rect& theRect, const Color& theColor, int theDr
 		}
 	}
 
-	glDisable(GL_TEXTURE_2D);
-	glUniform1i(gUfUseTexture, 0);
+	BatchUseTexture(0);
 
 	GfxBegin(GL_TRIANGLE_STRIP);
 	GfxAddVertices(aVertex, 4);
@@ -1794,8 +2304,7 @@ void GLInterface::DrawTriangle(const TriVertex &p1, const TriVertex &p2, const T
 	unsigned int col2 = GetColorFromTriVertex(p1, aColor);
 	unsigned int col3 = GetColorFromTriVertex(p1, aColor);
 
-	glDisable(GL_TEXTURE_2D);
-	glUniform1i(gUfUseTexture, 0);
+	BatchUseTexture(0);
 
 	GLVertex aVertex[3] = {
 		{ {p1.x}, {p1.y}, {0}, {col1}, {0},{0} },
@@ -1862,8 +2371,7 @@ void GLInterface::FillPoly(const Point theVertices[], int theNumVertices, const 
 	SetDrawMode(theDrawMode);
 	unsigned int aColor = (theColor.mRed << 0) | (theColor.mGreen << 8) | (theColor.mBlue << 16) | (theColor.mAlpha << 24);
 
-	glDisable(GL_TEXTURE_2D);
-	glUniform1i(gUfUseTexture, 0);
+	BatchUseTexture(0);
 
 	VertexList aList;
 	for (int i=0; i<theNumVertices; i++)

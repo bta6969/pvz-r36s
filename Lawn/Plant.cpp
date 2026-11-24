@@ -933,12 +933,14 @@ void Plant::StarFruitFire()
 }
 
 //0x45F8A0
+extern bool gCheatFastPlants; // R36S: Board.cpp
 void Plant::UpdateShooter()
 {
     mLaunchCounter--;
     if (mLaunchCounter <= 0)
     {
         mLaunchCounter = mLaunchRate - Sexy::Rand(15);
+        if (gCheatFastPlants) mLaunchCounter = std::max(51, mLaunchCounter / 3); // R36S: Cheat Codes "Fast Plants" (>50: el 2do tiro de Repeater/Cattail sigue saliendo)
 
         if (mSeedType == SeedType::SEED_THREEPEATER)
         {
@@ -1025,6 +1027,7 @@ void Plant::UpdateProductionPlant()
     if (mLaunchCounter <= 0)
     {
         mLaunchCounter = RandRangeInt(mLaunchRate - 150, mLaunchRate);
+        if (gCheatFastPlants) mLaunchCounter /= 3; // R36S: Cheat Codes "Fast Plants"
         mApp->PlayFoley(FoleyType::FOLEY_SPAWN_SUN);
 
         if (mSeedType == SeedType::SEED_SUNSHROOM)
@@ -2344,7 +2347,7 @@ void Plant::RemoveEffects()
 //0x462B80
 void Plant::Squish()
 {
-    if (NotOnGround())
+    if (NotOnGround() || (IsOnBoard() && mBoard->PlantsInvincible())) // R36S: Invincible Plants
         return;
 
     if (!mIsAsleep)
