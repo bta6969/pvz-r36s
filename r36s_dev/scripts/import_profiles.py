@@ -3,11 +3,11 @@ Uso: import_profiles.py <carpeta userdata PC> [Nombre ...]
 Hace backup en /home/ark/pvz_save_backup_<fecha>_preimport.tgz. Las partidas en curso (gameN_M.dat)
 no se copian: son volcados binarios atados a la compilacion y el juego las rechaza."""
 import paramiko, struct, sys, io, time
-from console import connect
+from console import connect, PORTS
 
 SRC = sys.argv[1]
 WANT = sys.argv[2:]
-BUILD = '/roms2/ports/pvz'
+BUILD = f'{PORTS}/pvz'
 UD = BUILD + '/savedata/userdata'
 
 

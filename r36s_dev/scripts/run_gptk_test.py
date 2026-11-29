@@ -2,7 +2,7 @@
 chmod 600 durante la prueba (gptokeyb y juego corren como ark) y luego se restauran permisos.
 Uso: run_gptk_test.py <tag> <segundos> <dump_ms> "<cmd pad>" ..."""
 import paramiko, sys, io, os, gzip, shlex
-from console import connect
+from console import connect, PORTS
 from PIL import Image
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 TAG, SECS, DMS = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -16,7 +16,7 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'frames', T
 s = connect(timeout=30)
 def run(c, t=900):
     _, o, _ = s.exec_command(c + ' 2>&1', timeout=t); return o.read().decode('utf-8', 'replace')
-G = '/roms2/ports/pvz'
+G = f'{PORTS}/pvz'
 try:
     run('pkill -9 -f ./re-plants-vs-zombies; sudo systemctl stop emulationstation; sleep 2; rm -f /tmp/pvz_frame_*; sudo chmod 600 /dev/input/event2 /dev/input/js0')
     print(run(

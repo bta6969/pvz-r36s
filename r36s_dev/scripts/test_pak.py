@@ -3,7 +3,7 @@ Carpeta aparte /home/ark/pvz_paktest: el ejecutable del build (enlace), copia de
 carpetas extraidas. Corre PVZ_TEST_MODES y baja capturas a frames/pak_<tag>.
 Uso: test_pak.py <carpeta con main.pak y properties> <tag> [modos] [segundos]"""
 import sys, os, io, tarfile, gzip
-from console import connect
+from console import connect, PORTS
 from PIL import Image
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 SRC, TAG = sys.argv[1], sys.argv[2]
@@ -22,7 +22,7 @@ def run(c, t=600):
 sf = s.open_sftp()
 run(f'rm -rf {T}; mkdir -p {T}')
 sf.put(tmp, T + '/up.tar'); os.remove(tmp)
-print(run(f'cd {T} && tar xf up.tar && rm up.tar && ln -s {B}/re-plants-vs-zombies . && cp -r /roms2/ports/pvz/savedata /roms2/ports/pvz/registry.regemu . && ls'))
+print(run(f'cd {T} && tar xf up.tar && rm up.tar && ln -s {B}/re-plants-vs-zombies . && cp -r {PORTS}/pvz/savedata {PORTS}/pvz/registry.regemu . && ls'))
 try:
     run('sudo systemctl stop emulationstation; pkill -9 -x re-plants-vs-zo; sleep 2; rm -f /tmp/pvz_frame_*')
     print(run(f'cd {T} && S=$(date +%s); SDL_VIDEODRIVER=KMSDRM SDL_AUDIODRIVER=alsa PVZ_SOFT_CURSOR=1 PVZ_NATIVE_PAD=1 '

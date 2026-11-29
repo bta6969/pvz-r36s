@@ -6,3 +6,5 @@ Game folder. Copy the whole "ports" folder to the R36S (/roms2/ports or /roms/po
   ports/pvz/properties/          from the same copy (folder next to main.pak)
 
 Saves (savedata/, registry.regemu) and the log of the last run (last_run.log) are created here.
+savebackup/ keeps the last good copy of the saves; the launcher restores damaged files from it.
+The .sh and this pvz/ folder can also go in a subfolder of ports (e.g. ports/PROJECTS/), always together.

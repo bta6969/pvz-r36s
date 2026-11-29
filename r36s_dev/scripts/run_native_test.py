@@ -4,14 +4,14 @@ Uso: run_native_test.py <tag> <segundos> <dump_ms> "<cmd pad>" ...
 cmds de padclone: sleep N | press a | hold right 1500 | axis x 20000 800 | down select | up select
 Env opcional: PVZ_EXTRA_ENV="VAR=1 ..." (se exporta antes del lanzador)."""
 import paramiko, sys, io, os, gzip, shlex
-from console import connect
+from console import connect, PORTS
 from PIL import Image
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 TAG, SECS, DMS = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 EXTRA = os.environ.get('PVZ_EXTRA_ENV', '')
 PAD = ' '.join(shlex.quote(a) for a in sys.argv[4:])
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'frames', TAG); os.makedirs(OUT, exist_ok=True)
-L = '/roms2/ports/Plants Vs Zombies.sh'
+L = f'{PORTS}/Plants Vs Zombies.sh'
 s = connect(timeout=30)
 def run(c, t=900):
     _, o, _ = s.exec_command(c + ' 2>&1', timeout=t); return o.read().decode('utf-8', 'replace')
@@ -22,9 +22,9 @@ try:
         f'(sudo /home/ark/padclone {PAD} > /tmp/pvz_pad.log 2>&1 &); sleep 2; '
         f'(sleep {SECS}; pkill -x re-plants-vs-zo; sleep 5; pkill -9 -x re-plants-vs-zo) & '
         f'S=$(date +%s); export {EXTRA} PVZ_DUMP_MS={DMS}; bash "{L}"; echo "LAUNCHER exit after $(( $(date +%s)-S ))s"; '
-        'grep -a -E "NATIVE_PAD|built-in|Opened game controller|Select\\+Start|Segmentation|MY_CODE_TEST" /roms2/ports/pvz/last_run.log | head -20; '
+        f'grep -a -E "NATIVE_PAD|built-in|Opened game controller|Select\\+Start|Segmentation|MY_CODE_TEST" {PORTS}/pvz/last_run.log | head -20; '
         'pgrep -a gptokeyb || echo "sin gptokeyb"; '
-        'gzip -f /tmp/pvz_frame_*.ppm; gzip -c /roms2/ports/pvz/last_run.log > /tmp/pvz_run.log.gz', SECS + 120))
+        f'gzip -f /tmp/pvz_frame_*.ppm; gzip -c {PORTS}/pvz/last_run.log > /tmp/pvz_run.log.gz', SECS + 120))
 finally:
     print(run('sudo chmod 660 /dev/input/event2; sudo chmod 664 /dev/input/js0; sudo systemctl start emulationstation'))
 sf = s.open_sftp()

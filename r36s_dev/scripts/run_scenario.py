@@ -3,7 +3,7 @@ Uso: run_scenario.py <tag> <segundos> <dump_ms> "<env extra>" "<cmd inyector 1>"
 Ej:  run_scenario.py cur 90 5000 "PVZ_SOFT_CURSOR=1 PVZ_NO_GAMEPAD=1" "sleep 25" "move 300 200" "click" "sleep 10" "key esc"
 """
 import paramiko, sys, io, os, gzip, shlex
-from console import connect
+from console import connect, PORTS
 from PIL import Image
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 TAG, SECS, DMS, ENV = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -13,7 +13,7 @@ s = connect(timeout=30)
 def run(c, t=900):
     _, o, _ = s.exec_command(c + ' 2>&1', timeout=t); return o.read().decode('utf-8', 'replace')
 run('pkill -9 -f ./re-plants-vs-zombies; sudo systemctl stop emulationstation; sleep 2; rm -f /tmp/pvz_frame_* /tmp/pvz_inject.log')
-cmd = (f'cd /roms2/ports/pvz; '
+cmd = (f'cd {PORTS}/pvz; '
        + (f'(sudo /home/ark/inject {INJ} > /tmp/pvz_inject.log 2>&1 &); ' if INJ else '')
        + f'START=$(date +%s); {ENV} PVZ_DUMP_MS={DMS} SDL_VIDEODRIVER=KMSDRM SDL_AUDIODRIVER=alsa timeout -k 5 {SECS} ./re-plants-vs-zombies > /tmp/pvz_run.log 2>&1; '
        'echo EXIT=$? after $(( $(date +%s) - START ))s; '

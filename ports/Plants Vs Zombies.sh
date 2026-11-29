@@ -48,6 +48,34 @@ NGAMES=$(ls savedata/userdata/game*.dat 2>/dev/null | wc -l)
 ok
 out "\033[0;37m      %d profile(s), %d saved level(s)\033[0m\n" $NUSERS $NGAMES
 
+# Copia de las partidas en savebackup/. Si un archivo quedo roto (p.ej. copia o apagado a mitad de
+# escritura en la SD), el juego lo resetea: perfil al 1-1 y registro sin CurUser. Aca se detecta antes.
+step "Checking saves (backup in savebackup/)"
+BK=savebackup
+valid() {  # registry.regemu empieza con REGEMU; user*.dat con la version 12 (0c 00 00 00)
+  case "$1" in
+    registry.regemu) [ "$(head -c 6 "$1" 2>/dev/null)" = REGEMU ] ;;
+    */user[0-9]*.dat) [ "$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 0c000000 ] ;;
+    *) [ -s "$1" ] ;;
+  esac
+}
+SAVES="registry.regemu $(ls savedata/userdata/*.dat 2>/dev/null)"
+BROKEN=""
+for f in $SAVES; do valid "$f" || BROKEN="$BROKEN $f"; done
+if [ -z "$BROKEN" ]; then
+  mkdir -p $BK/savedata/userdata
+  for f in $SAVES; do cp -p "$f" "$BK/$f"; done
+  ok
+else
+  FIXED=""
+  for f in $BROKEN; do
+    if [ -f "$BK/$f" ] && valid "$BK/$f"; then cp -p "$BK/$f" "$f"; FIXED="$FIXED ${f##*/}"; fi
+  done
+  sync
+  if [ -n "$FIXED" ]; then warn "restored:$FIXED"; else warn "damaged, no backup:$BROKEN"; fi
+  sleep 3
+fi
+
 step "Checking free space for saves"
 FREE=$(df -Pm "$GAMEDIR" | awk 'NR==2{print $4}')
 if [ "${FREE:-0}" -ge 50 ]; then ok; else warn "only ${FREE} MB free"; fi
@@ -79,6 +107,7 @@ out "\n\033[1;37m  Loading Plants vs. Zombies...\033[0m  \033[0;37m(%d ms)\033[0
 
 wait $GAME
 CODE=$?
+sync   # que las partidas queden escritas en la SD (exFAT) antes de volver a EmulationStation
 
 sudo systemctl restart oga_events &
 

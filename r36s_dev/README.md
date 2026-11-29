@@ -1,6 +1,7 @@
 # R36S (ArkOS) - estado del port
 
-Consola: los scripts leen IP/usuario/clave de `r36s_dev/console.local` (no se sube; ver `scripts/console.py`) o de `R36S_HOST`/`R36S_USER`/`R36S_PASS`. Juego compilado en `/home/ark/Plants Vs Zombies/build`.
+Consola: los scripts leen IP/usuario/clave de `r36s_dev/console.local` (no se sube; ver `scripts/console.py`) o de `R36S_HOST`/`R36S_USER`/`R36S_PASS`.
+Carpeta de Ports (donde estan el `.sh` y `pvz/`): `ports=` en `console.local` o `R36S_PORTS` (por defecto `/roms2/ports`; en mi consola `/roms2/ports/PROJECTS`). Juego compilado en `/home/ark/Plants Vs Zombies/build`.
 Instalado en `/roms2/ports`: `Plants Vs Zombies.sh` + carpeta `pvz/` (ejecutable, datos, partidas, `registry.regemu`, log `last_run.log`). En el proyecto: `ports/`. Fuente y build de desarrollo: `/home/ark/Plants Vs Zombies` (`push_make.py` compila y copia el ejecutable a `/roms2/ports/pvz`).
 
 ## Controles (gptokeyb, archivo `build/pvz.gptk`)
@@ -202,3 +203,8 @@ botones, casillas y los destinos de la navegacion (`MY_CODE_NAV`).
   `last_run.log`): 52 MB en vez de 425 MB con las carpetas extraidas (clusters de 128 KB en exFAT).
   Backup previo: `/home/ark/pvz_save_pre_ports.tgz`; lanzador viejo: `/home/ark/pvz_launcher_pre_ports.sh`.
 - `CurUser` habia quedado en "PvZ" por una prueba del 22/11: vuelto a `@bta6969`.
+- (2026-11-29) Movido a `/roms2/ports/PROJECTS/`. Al arrancar, `registry.regemu` ("Invalid header") y `user1.dat` de
+  `@bta6969` estaban rotos (copia/apagado a mitad de escritura): el juego reseteo el perfil al 1-1 y borro `CurUser`.
+  Restaurado del backup del 22/11 (3-7, 371 monedas); lo reseteado quedo en `pvz/backup_reset_20261129/`.
+  Lanzador: paso "Checking saves" valida `registry.regemu` (empieza con `REGEMU`) y `user*.dat` (version 12) y copia todo a
+  `pvz/savebackup/`; si algo esta roto lo restaura de ahi (WARN "restored: ..."). `sync` al salir del juego.

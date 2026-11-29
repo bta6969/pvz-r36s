@@ -4,16 +4,24 @@
       host=192.168.x.x
       user=ark
       pass=...
+      ports=/roms2/ports/PROJECTS   (opcional: carpeta del .sh y de pvz/, por defecto /roms2/ports)
 En ArkOS `sudo` no pide contraseña, asi que los comandos remotos usan `sudo` directo."""
 import os, paramiko
 
-def settings():
+def _local():
     cfg = {}
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'console.local')
     if os.path.exists(path):
         for line in open(path, encoding='utf-8'):
             if '=' in line and not line.lstrip().startswith('#'):
                 k, v = line.split('=', 1); cfg[k.strip()] = v.strip()
+    return cfg
+
+# carpeta de Ports donde estan "Plants Vs Zombies.sh" y pvz/ (env R36S_PORTS o ports= en console.local)
+PORTS = os.environ.get('R36S_PORTS', _local().get('ports', '/roms2/ports')).rstrip('/')
+
+def settings():
+    cfg = _local()
     host = os.environ.get('R36S_HOST', cfg.get('host'))
     user = os.environ.get('R36S_USER', cfg.get('user', 'ark'))
     pw = os.environ.get('R36S_PASS', cfg.get('pass'))

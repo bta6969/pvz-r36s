@@ -1,7 +1,7 @@
 """Sube los arreglos de PakInterface a la R36S, fija governors en performance y recompila."""
 import io, sys as _s; _s.stdout = io.TextIOWrapper(_s.stdout.buffer, encoding="utf-8", errors="replace")
 import paramiko, sys, os
-from console import connect
+from console import connect, PORTS
 
 LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 REMOTE = "/home/ark/Plants Vs Zombies"
@@ -22,7 +22,7 @@ sftp.close()
 print(run("sudo sh -c 'for c in /sys/devices/system/cpu/cpu[0-3]/cpufreq; do echo performance > $c/scaling_governor; done; "
           "for g in /sys/class/devfreq/*/governor; do echo performance > $g; done'; "
           "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor /sys/class/devfreq/*/governor; df -h / | tail -1"))
-out = run(f'cd "{REMOTE}/build" && make -j2 && cp re-plants-vs-zombies /roms2/ports/pvz/ && echo "copiado a /roms2/ports/pvz"')
+out = run(f'cd "{REMOTE}/build" && make -j2 && cp re-plants-vs-zombies {PORTS}/pvz/ && echo "copiado a {PORTS}/pvz"')
 print(out[-3000:])
 ssh.close()
 sys.exit(0 if 'Error' not in out else 1)

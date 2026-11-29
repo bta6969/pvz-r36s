@@ -29,6 +29,11 @@ Install:
 2. Copy `build/re-plants-vs-zombies` to `ports/pvz/`.
 3. Copy `main.pak` and the `properties/` folder from your PvZ GOTY install to `ports/pvz/`.
 4. Copy the contents of `ports/` to `/roms2/ports` (or `/roms/ports`) and restart EmulationStation.
+   A subfolder works too (e.g. `/roms2/ports/PROJECTS/`): keep the `.sh` and `pvz/` side by side.
+
+Saves: on every start the launcher checks `registry.regemu` and the profiles and copies them to `pvz/savebackup/`.
+If a file got damaged (e.g. copying the folder or powering off while the game was saving), it is restored from
+that copy before the game starts, so the profile does not get reset to level 1-1.
 
 ---
 

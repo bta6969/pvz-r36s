@@ -1,11 +1,11 @@
 """Edita el registro emulado y users.dat en la consola (con backup). Uso: edit_profile.py <nuevo_nombre> [Valor=entero ...]"""
 import paramiko, sys, io
-from console import connect
+from console import connect, PORTS
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 NEW = sys.argv[1]
 REMOTE = r'''
 import struct, shutil, sys
-B = "/roms2/ports/pvz/"
+B = f"{PORTS}/pvz/"
 NEW = sys.argv[1].encode()
 SETS = {a.split("=")[0].encode(): int(a.split("=")[1]) for a in sys.argv[2:]}
 # --- registry.regemu: "REGEMU" ver(2) nkeys(4) { keylen(4) key\0 nvals(4) { namelen(4) name\0 type(4) len(4) data } }
