@@ -1,17 +1,25 @@
-# re-plants-vs-zombies - R36S (ArkOS) port
+# Plants vs. Zombies on the R36S (ArkOS)
 
-This branch (`r36s`) adds a port for the R36S handheld running ArkOS (KMS/DRM + OpenGL ES 2, 640x480).
-No PortMaster or gptokeyb needed: the game reads the gamepad natively (R36S mapping built in).
+PvZ GOTY running natively on the R36S, built on top of the re-plants-vs-zombies decompilation.
+No PortMaster, no gptokeyb: the game reads the pad by itself.
 
-- Software cursor moved with the left stick / D-pad, limited to the real screen size.
-- Pad mode for the lawn (D-pad moves by tiles), shovel on X, Y = pause, Select+Start = quit.
-- Launcher with a boot progress screen: `ports/Plants Vs Zombies.sh`.
-- Extra Cheat Codes in Help (including Hidden Mini-Games), speed button, hidden mini-games unlock after Adventure.
-- Developer notes (Spanish) and test tools: `r36s_dev/`.
+| | | |
+|:-:|:-:|:-:|
+| <img src="docs/r36s/title.jpg" width="260"> | <img src="docs/r36s/menu.jpg" width="260"> | <img src="docs/r36s/level.jpg" width="260"> |
 
-**Game data is not included.** You need your own copy of Plants vs. Zombies **GOTY** (PC).
+What's different from upstream:
+- Cursor on the left stick / D-pad, it can't go off the screen.
+- D-pad moves tile by tile on the lawn. X = shovel, Y = pause, Select+Start = quit.
+- Launcher with a small boot screen, and it backs up your saves before every start.
+- More cheat codes in Help, a speed button, hidden mini-games after finishing Adventure.
+- Works with the Spanish/German/French/Italian GOTY versions too (accents included).
+- My dev notes and test scripts are in `r36s_dev/` (in Spanish, sorry).
 
-Tested `main.pak` versions (on the R36S, adventure, survival, mini-game, vasebreaker, I, Zombie and credits):
+### You need your own copy of the game
+
+The game data is **not** here. Grab `main.pak` and the `properties/` folder from your PvZ **GOTY** install on PC.
+
+These are the ones I tested:
 
 | Version | Language | Works |
 |---|---|---|
@@ -22,18 +30,38 @@ Tested `main.pak` versions (on the R36S, adventure, survival, mini-game, vasebre
 | 1.0.0.1051 / 1.2.0.1065 (not GOTY) | English | No (missing GOTY files) |
 | 1.0.4.7924 / 1.0.7.3556 (not GOTY) | Spanish | No (missing GOTY files) |
 
-The texts added by this port (cheats, options, launcher) are in English with every language.
+The stuff I added (cheats, options, launcher) is always in English.
 
-Install:
-1. Build on the R36S itself: `cmake -B build && make -C build -j2` (`-j4` can run out of RAM).
-2. Copy `build/re-plants-vs-zombies` to `ports/pvz/`.
-3. Copy `main.pak` and the `properties/` folder from your PvZ GOTY install to `ports/pvz/`.
-4. Copy the contents of `ports/` to `/roms2/ports` (or `/roms/ports`) and restart EmulationStation.
-   A subfolder works too (e.g. `/roms2/ports/PROJECTS/`): keep the `.sh` and `pvz/` side by side.
+### Install
 
-Saves: on every start the launcher checks `registry.regemu` and the profiles and copies them to `pvz/savebackup/`.
-If a file got damaged (e.g. copying the folder or powering off while the game was saving), it is restored from
-that copy before the game starts, so the profile does not get reset to level 1-1.
+1. Download the zip from Releases, or build it on the R36S itself: `cmake -B build && make -C build -j2`
+   (`-j4` runs out of RAM) and copy `build/re-plants-vs-zombies` to `ports/pvz/`.
+2. Put `main.pak` and `properties/` in `ports/pvz/`.
+3. Copy what's inside `ports/` to `/roms2/ports` (or `/roms/ports`) and restart EmulationStation.
+   A subfolder like `/roms2/ports/PROJECTS/` is fine, just keep the `.sh` and `pvz/` together.
+
+If a save file gets damaged (pulling the SD, powering off while saving...), the launcher puts back the last good
+copy from `pvz/savebackup/` so you don't end up at level 1-1 again.
+
+### Credits
+
+- [Patoke](https://github.com/Patoke) for the PvZ GOTY decompilation that made all of this possible.
+- [Headshotnoby (headshot2017)](https://github.com/headshot2017) for the SDL + OpenGL port this is based on.
+- PopCap for the game.
+
+---
+
+### En español
+
+Plants vs. Zombies GOTY corriendo nativo en la R36S con ArkOS, sin PortMaster ni gptokeyb.
+
+- **Controles:** stick izquierdo o cruceta = cursor. X = pala, Y = pausa, Select+Start = salir.
+- **Juego:** no viene incluido. Necesitás `main.pak` y la carpeta `properties/` de tu PvZ **GOTY** de PC.
+  Andan Steam 1096 y Origin 1073 en inglés, y Origin 1093 en español, alemán, francés e italiano.
+- **Instalación:** bajá el zip de Releases y descomprimilo en `/roms2/ports`.
+  Poné `main.pak` y `properties/` dentro de `pvz/` y reiniciá EmulationStation.
+- **Partidas:** el lanzador hace una copia antes de cada arranque y la restaura si algo se rompe.
+- **Gracias** a Patoke por la decompilación y a Headshotnoby por el port a SDL + OpenGL.
 
 ---
 
